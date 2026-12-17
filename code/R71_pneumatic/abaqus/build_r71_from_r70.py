@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # R71 v0.3. Reuses R70 CAE geometry; exports INP only and patches it; never submits solver.
 from __future__ import print_function
-import os,sys,json,argparse,subprocess,re
+import os,sys,json,argparse,subprocess
 HERE=os.path.dirname(os.path.abspath(__file__))
 CODE=os.path.abspath(os.path.join(HERE,"..",".."))
 R70=os.path.join(CODE,"R70_fluidcavity","f3_eversion_full360_fluidcavity.py")
@@ -18,12 +18,16 @@ def main():
         raise RuntimeError("R70 source script/parameter file missing; expected "+R70+" and "+R70P)
     with open(R70,"r",encoding="utf-8") as f: src=f.read()
     with open(R70P,"r",encoding="utf-8") as f: p=json.load(f)
-    # Static guard: R70 must still build and validate four distinct cavity faces.
     if "len(face_sequences) != 4" not in src or src.count('("Cavity')<4:
         raise RuntimeError("R70 cavity face-selection structure changed; re-audit before adapting")
     p["meta"]["version"]="R71-v0.3"
-    p["film"].update({"thickness_mm":.12,"density_g_cm3":1.417,"E_MPa":208.,"nu":.35})
-    p["geometry"].update({"fold_segment_mm":300.,"inner_tail_short_mm":90.})
+    p["film"].update({"thickness_mm":.12,"density_g_cm3":1.417,"E_MPa":208.,"nu":.35,
+                      "C10_MPa":50.3,"D10_per_MPa":0.0,"model":"Neo-Hookean isotropic effective proxy"})
+    p["constitutive"]={"type":"Neo-Hookean hyperelastic only","plastic":False,
+                       "sigma_y_MPa":None,"C10_MPa":50.3,"D10_per_MPa":0.0}
+    p["geometry"].update({"fold_segment_mm":300.,"inner_tail_short_mm":90.,
+                          "scope":"300 mm local verification segment only; no 1 m claim"})
+    p["geometry"].pop("L_target_m",None)
     p["solver"].update({"full360_mesh_mm":a.mesh,"full360_T_load_s":0.3,"wall_mesh_mm":20.})
     p["pressure"]["p_set_kPa"]=13.79
     with open(os.path.join(work,"v1_params.json"),"w",encoding="utf-8") as f: json.dump(p,f,indent=2)
