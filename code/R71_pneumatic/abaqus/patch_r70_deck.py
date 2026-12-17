@@ -87,6 +87,17 @@ def gas_patch(text,rows,temp=293.15):
     if not surf or not ref: raise ValueError("Cavity line missing SURFACE/REF NODE: "+line)
     cav="*FLUID CAVITY, NAME=R71_AIR_CAVITY, BEHAVIOR=R71_IDEAL_AIR, REF NODE=%s, SURFACE=%s, AMBIENT PRESSURE=0.101325, CHECK NORMALS=YES"%(ref.group(1),surf.group(1))
     text=text[:m.start()]+cav+text[m.end():]
+    # A 3D *FLUID CAVITY with BEHAVIOR requires an empty data line.
+    tail=text[m.end():]
+    if tail.startswith("\n"):
+        first=tail[1:].split("\n",1)[0]
+        if first.strip():
+            if first.lstrip().startswith("**") or first.lstrip().startswith("*"):
+                text=text[:m.end()]+"\n"+tail
+            else:
+                raise ValueError("Unexpected nonblank data line after 3D *FLUID CAVITY: "+first)
+    else:
+        text=text[:m.end()]+"\n\n"+tail
     text=re.sub(r"(?ims)^\*FLUID BEHAVIOR\b.*?(?=^\*FLUID CAVITY\b|^\*STEP\b|\Z)","",text)
     pos=text.upper().find("*FLUID CAVITY")
     # Abaqus syntax: FLUID BEHAVIOR has NAME only; MOLECULAR WEIGHT defines ideal-gas behavior.
