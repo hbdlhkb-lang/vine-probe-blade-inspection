@@ -314,18 +314,29 @@ def main():
         report["_scene"]=scene
         entity,verts,faces,mesh_path,method=cloth_route(gs,args,params,station,report,
           front_rows[-1]["x_front_m"])
-        # Persist an explicitly remapped terminal mesh as the kinematic geometry
-        # artifact. No unsupported tensor mutation is guessed.
+        scene.build(n_envs=0)
         natural_ro=float(params["tube"]["nominal_diameter_mm"])/2000.0
         natural_ri=float(params["tube"]["natural_diameter_mm"])/2000.0
         proxy_ro=natural_ro; proxy_ri=natural_ro-PROXY_WALL_MM/1000.0
-        mapped=kinematic_eversion_map(verts,front_rows[-1]["x_front_m"],natural_ro,natural_ri,proxy_ro,proxy_ri)
         mapped_path=OUT_DIR/"r71_vine_everted_kinematic_proxy.obj"
+        started=time.perf_counter()
+        for idx,fr in enumerate(front_rows):
+            mapped=kinematic_eversion_map(verts,fr["x_front_m"],natural_ro,natural_ri,proxy_ro,proxy_ri)
+            updater=getattr(entity,method)
+            try: updater(mapped)
+            except Exception as exc: raise RuntimeError(f"FEM nodal kinematic update failed at step {idx+1}: {exc}") from exc
+            scene.step()
+            if (idx+1)%100==0 and time.perf_counter()-started>300.0:
+                raise RuntimeError("FEM route exceeded 300 s runtime budget")
         write_obj(mapped_path,mapped,faces)
+        elapsed=time.perf_counter()-started
         report.pop("_scene",None)
         report["fem_runtime_api"]["terminal_kinematic_mesh"]=str(mapped_path)
         report["fem_runtime_api"]["entity_update_api_detected"]=method
-        report["status"]="FEM_CLOTH_MESH_BUILT_KINEMATIC_PROXY_EXPORTED"
+        report["fem_runtime_api"]["steps_completed"]=len(front_rows)
+        report["fem_runtime_api"]["wall_seconds"]=elapsed
+        report["fem_runtime_api"]["target_5min_met"]=elapsed<=300.0
+        report["status"]="FEM_CLOTH_KINEMATIC_PROXY_RUN_COMPLETED" if elapsed<=300.0 else "FEM_CLOTH_KINEMATIC_PROXY_TIMEOUT"
         report["physical_verdict"]="NOT_ASSESSED"
     except Exception as exc:
         report.pop("_scene",None)
