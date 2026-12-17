@@ -294,6 +294,18 @@ def main():
     params=read_params(PARAMS_PATH); history=read_gas_history(args.gas_csv)
     front_rows=pressure_front_history(history,params,args.duration_s,args.steps,args.mobility_scale)
     report=make_report(params,args,history,front_rows)
+    od_radius_mm=float(params["tube"]["nominal_diameter_mm"])/2.0
+    lower_skin_mm=-(float(params["tube"]["R_mm"])+0.30)
+    tube_bottom_mm=-od_radius_mm
+    clearance_mm=tube_bottom_mm-lower_skin_mm
+    report["geometry_gate"]={
+        "pass":clearance_mm>=-1e-6,
+        "tube_bottom_mm":tube_bottom_mm,
+        "lower_skin_mm":lower_skin_mm,
+        "clearance_mm":clearance_mm,
+        "required_clearance_mm":0.0,
+        "meaning":"negative clearance means initial tube/wall geometric overlap; Genesis run is blocked until OD/R/lower-skin datum is reconciled"
+    }
     report_path=OUT_DIR/"r71_preflight_report.json"
     csv_path=OUT_DIR/"r71_preflight_progress.csv"
     obj_path=OUT_DIR/"r71_vine_hollow_shell.obj"
