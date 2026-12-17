@@ -42,7 +42,8 @@ max(ALLAE/ALLIE)<5% (preferably both <1–2%); mass-scaling added mass must rema
    abaqus cae noGUI=build_r71_from_r70.py -- --station 18m --mesh 2
    Repeat with station 50m and mesh 4. This exports and patches decks; it does not submit jobs.
 
-3. Elastic sensitivity (separate deck family): rerun patch_r70_deck.py on the exported base INP with --elastic-contrast --nu 0.45.\n   Inspect each generated deck, then run:
+3. Elastic sensitivity (separate deck family): rerun patch_r70_deck.py on the exported base INP with --elastic-contrast --nu 0.45.
+   Inspect each generated deck, then run:
    abaqus job=R71_18m_mu0.20 input=R71_18m_mu0.20.inp cpus=4 interactive
    Repeat five μ values, both stations and both mesh densities.
    abaqus python extract_r71_odb.py R71_18m_mu0.20.odb
