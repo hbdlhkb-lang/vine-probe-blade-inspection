@@ -54,12 +54,12 @@ It then inserts exactly one *FLUID INFLATOR with TYPE=TEMPERATURE AND MASS prope
 
 ### Cavity closure and contact
 
-- REF NODE and SURFACE are read from the CAE-exported cavity line and retained in the patched cavity line; CHECK NORMALS=YES is forced.
+- REF NODE and SURFACE are read from the CAE-exported cavity line and retained in the patched cavity line; CHECK NORMALS=YES is forced. The patcher also enforces the required empty data line for a 3D *FLUID CAVITY block.
 - The R70 source still defines four distinct cavity faces (inner tail, inner fold, tail cap, root seal) and checks that the four findAt selections resolve to four unique faces. The builder now has a static guard against a changed/three-face source structure.
 - This is not a substitute for running the 300 mm CAE geometry. WorkBuddy must confirm the four faces remain nondegenerate and closed and that the Abaqus normal check passes.
 - S4R tube elements request hourglassControl=ENHANCED.
 - Both IP_Self and IP_Wall definitions are required by the patcher. Each station build produces five friction decks, and the patcher checks the new blade-wall surface and contact properties.
-- Rigid wall shell normals are oriented outward from the cavity; the contact surface is now explicitly the cavity-facing SNEG side. This corrects the earlier SPOS-side selection.
+- Rigid wall shell normals are oriented outward from the cavity; the contact surface is now explicitly the cavity-facing SNEG side. This corrects the earlier SPOS-side selection. The deck validator checks that the SNEG surface declaration survives.
 
 Static checks do not establish that assembly-level S4R elements, rigid-body definitions, shell sections, and General Contact assignments are accepted by the installed Abaqus release.
 
@@ -115,7 +115,7 @@ python plot_r71_results.py --gas openmodelica/R71_gas_boundary.csv --fields abaq
 Path audit:
 - The OpenModelica commands run in code/R71_pneumatic/openmodelica and produce the CSV consumed by the builder.
 - From that directory, cd ../abaqus lands in code/R71_pneumatic/abaqus. The builder resolves R70 sources relative to its own script and uses the gas CSV path relative to its own script.
-- Work folders are work_<station>_m<mesh>, e.g. work_18m_m2.0. The known CAE source deck is F3Full360Fluid.inp; builder no longer counts every .inp file in a reused work folder.
+- Work folders are work_<station>_m<mesh>, e.g. work_18m_m2.0. The known CAE source deck is F3Full360Fluid.inp; builder no longer counts every .inp file in a reused work folder. The generated copy also replaces stale R70 100 mm scope wording with the R71 300 mm local-segment boundary.
 - From work_18m_m2.0, ../extract_r71_odb.py is the correct extractor path. cd ../.. returns to code/R71_pneumatic, where the plotting paths in the command resolve.
 - Elastic contrast patch command is run from code/R71_pneumatic/abaqus/work_18m_m2.0 and uses ../../openmodelica/R71_gas_boundary.csv.
 
