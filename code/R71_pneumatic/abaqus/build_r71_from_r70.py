@@ -67,6 +67,8 @@ def main():
     if "    tube.generateMesh()" not in src: raise RuntimeError("R70 mesh generation hook missing")
     src=src.replace("    tube.generateMesh()","    tube.generateMesh()\n"+tracking.rstrip(),1)
     src=src.replace("USE_HYPERELASTIC = False","USE_HYPERELASTIC = True")
+    src=src.replace("This is a 100 mm qualitative Explicit model, not a 1 m prediction.","R71 uses a 300 mm local segment only; no 1 m/full-length claim.")
+    src=src.replace("100 mm qualitative Explicit model; not 1 m or 18-50 m extrapolation","300 mm local verification segment only; no 1 m or 18-50 m extrapolation")
     src=src.replace("job.submit()\n    job.waitForCompletion()","job.writeInput(consistencyChecking=OFF)  # R71 export only; no solver submission")
     src=src.replace('result["status"] = "ODB generated"','result["status"] = "CAE deck exported only; no ODB generated"')
     src=src.replace('''                try:
