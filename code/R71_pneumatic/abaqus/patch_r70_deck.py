@@ -40,11 +40,14 @@ def gas_patch(text,rows,temp=293.15):
  text=re.sub(r"(?im)^"+re.escape(refname)+r"\s*,\s*8\s*,\s*8\s*,[^\n]*\n","",text)
  initial="*INITIAL CONDITIONS, TYPE=FLUID PRESSURE\n"+refname+"\n0.0\n*INITIAL CONDITIONS, TYPE=TEMPERATURE\n"+refname+"\n"+str(temp)+"\n"
  table="*FLUID INFLATOR PROPERTY, NAME=R71_PUMP_PROP, TYPE=TEMPERATURE AND MASS\n"
- for t,md in rows: table+="%.9g, %.8g, %.12g\n"%(t,temp,md/1000.0)
+ fe_duration=0.3; ramp_duration=0.003; source_duration=rows[-1][0]
+ time_scale=fe_duration/source_duration
+ mass_correction=fe_duration/(fe_duration-0.5*ramp_duration)
+ for t,md in rows: table+="%.9g, %.8g, %.12g\\n"%(t*time_scale,temp,(md/time_scale)*mass_correction/1000.0)
  table+="*FLUID INFLATOR, NAME=R71_PUMP, PROPERTY=R71_PUMP_PROP\n"+ref.group(1)+"\n"
  pos=text.upper().find("*STEP")
  if pos<0: raise ValueError("No *STEP")
- amp="*AMPLITUDE, NAME=R71_SMOOTH_MASS, DEFINITION=SMOOTH STEP\n0.0, 0.0, 0.3, 1.0, 20.7, 1.0\n"
+ amp="*AMPLITUDE, NAME=R71_SMOOTH_MASS, DEFINITION=SMOOTH STEP\n0.0, 0.0, 0.003, 1.0, 0.3, 1.0\n"
  text=text[:pos]+initial+table+amp+text[pos:]
  sm=re.search(r"(?im)^\*STEP[^\n]*$",text)
  if not sm: raise ValueError("Cannot locate first *STEP")
