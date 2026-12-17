@@ -259,7 +259,7 @@ def make_report(params,args,history,front_rows):
         "Current front law is a one-way pressure-history-to-kinematic-front closure, not two-way fluid-structure coupling.",
         "No verified internal pressure traction is applied to the lumen in this adapter.",
         "Kinematic inner/outer material-side swap is not a resolved 180-degree fold with finite curvature.",
-        "set_verts_pos" prescribes vertex motion each step; the FEM solver is not predicting the eversion trajectory or internal pressure response.",
+         "The mapped eversion OBJ is generated outside Genesis; the FEM solver is not predicting the eversion trajectory or internal pressure response.",
         "Proxy wall thickness is numerically thickened relative to natural 0.12 mm film.",
         "Rigid blade walls and Genesis contact/friction are not Abaqus General Contact/SNEG equivalence.",
         "Time compression does not accelerate a real pump or reproduce physical transient."],
