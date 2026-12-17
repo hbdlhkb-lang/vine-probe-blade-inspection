@@ -109,7 +109,7 @@ def main():
         deck=os.path.join(work,"R71_%s_T%.2fs_mu%.2f.inp"%(a.station,a.duration_s,mu))
         if not os.path.isfile(deck) or os.path.getsize(deck)==0:
             raise RuntimeError("Expected patched deck missing/empty: "+deck)
-    orientation={"station":a.station,"coordinate_map":"X=axial, Y=blade height, Z=blade width","tube_center_Y_mm":0.0,"tube_bottom_Y_mm":-24.25,"lower_skin_Y_mm":-24.55,"nominal_gap_mm":0.30,"gravity_vector_direction":"-Y","web_planes_Z_mm":{"18m":[-269.5,269.5],"50m":[-274.6,274.6]},"explicit_duration_s":a.duration_s,"source_history_s":20.7,"time_mapping_factor":20.7/a.duration_s,"time_mapping_is_numerical_not_physical_pump_curve":True}
+    orientation={"station":a.station,"coordinate_map":"X=axial, Y=blade height, Z=blade width","tube_center_Y_mm":0.0,"tube_bottom_Y_mm":-24.25,"lower_skin_Y_mm":-24.55,"upper_skin_Y_mm":-24.55+({"18m":3250.0,"50m":953.0}[a.station]),"nominal_gap_mm":0.30,"gravity_primary_direction":"-Y","R70_gravity_components":"X=-g*sin(tilt), Y=-g*cos(tilt), Z=0","web_planes_Z_mm":{"18m":[-269.5,269.5],"50m":[-274.6,274.6]},"explicit_duration_s":a.duration_s,"source_history_s":20.7,"time_mapping_factor":20.7/a.duration_s,"time_mapping_is_numerical_not_physical_pump_curve":True}
     with open(os.path.join(work,"R71_initial_assembly_check.json"),"w") as f: json.dump(orientation,f,indent=2)
     print("Five decks generated only; no solver submitted. Assembly convention: tube bottom Y=-24.25 mm, lower skin Y=-24.55 mm, g=-Y; see R71_initial_assembly_check.json.")
 if __name__=="__main__": main()
