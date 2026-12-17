@@ -1,0 +1,13 @@
+{
+ "meta":{"version":"v0.3","status":"initial code handoff; not validated","source":"R71 dispatch 2026-12-17"},
+ "scope":{"primary":"N5 wall-sliding","cantilever":"comparison only","tip_payload":false,"retraction":false,"no_1m_claim":true,"no_full_blade_prediction":true,"components":"off-the-shelf + standard parts + 3D printing; no custom parts"},
+ "tube":{"nominal_diameter_mm":50,"natural_diameter_mm":48.5,"R_mm":24.25,"film_thickness_mm":0.12,"segment_length_mm":300,"inner_tail_short_mm":90},
+ "pressure":{"working_gauge_kPa":13.79,"ambient_absolute_kPa":101.325,"working_absolute_kPa":115.115,"temperature_K":293.15,"literature_growth_range_gauge_kPa":[11.5,23.7],"reject_1034Pa_threshold":true},
+ "film":{"model":"Neo-Hookean isotropic effective proxy","C10_MPa":50.3,"D10_per_MPa":0,"density_kg_m3":1417,"E_contrast_MPa":208,"nu_contrast":0.35,"nu_sensitivity":0.45,"plastic_yield":null,"source":"Pasquier et al., RA-L 2023, arXiv:2306.04048 Table I; 200um paper shell thickness, project 120um"},
+ "stations":{"18m":{"web_y_mm":[-269.5,269.5],"skin_z_centered_mm":[-1625,1625],"clear_width_mm":539,"clear_height_mm":3250},"50m":{"web_y_mm":[-274.6,274.6],"skin_z_centered_mm":[-476.5,476.5],"clear_width_mm":549.2,"clear_height_mm":953}},
+ "coordinate_map":"Abaqus X=axial, Y=blade width, Z=height; cross-section shifted so lower skin z=-(R+0.30mm), placing R70 tube at (y,z)=(0,0) tangent to lower skin. Verify against station CAD.",
+ "friction":{"mu":[0,0.2,0.3,0.4,0.8],"interfaces":["wall-film","film-film"],"law":"constant Coulomb; static/dynamic not distinguished","status":"TPU/GFRP and TPU self-friction require bench measurement"},
+ "gas":{"pump":"Thomas 1620","Q_L_min":"max(0,16.5-11.25*p_bar)","chamber_L":1.5,"D_nominal_m":0.05,"T_K":293.15,"duration_s":20.7,"growth_mobility_m_s_Pa":1e-5,"growth_mobility_status":"provisional numerical closure; replace with measured v(p)"},
+ "solver":{"Abaqus":"Explicit ideal-gas inflator; Smooth Step; no global large mass scaling","duration_s":0.3,"mesh_mm":[2,4],"wall_mesh_mm":20,"ALLKE_ALLIE_max":0.05,"ALLAE_ALLIE_max":0.05,"preferred_ratio":0.02,"mass_increase_max":0.02},
+ "sources":["Pasquier et al., RA-L 2023, arXiv:2306.04048","Thomas 1620 datasheet values as transcribed in R71 dispatch","Agharese & Okamura 2023, arXiv:2306.01166; textile vine growth pressure 11.5-23.7 kPa as cited in dispatch","Sci Rep 2020 Poisson ratio 0.35 as cited in dispatch"]
+}
