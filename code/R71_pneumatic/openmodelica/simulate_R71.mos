@@ -1,0 +1,4 @@
+loadModel(Modelica);
+loadFile("R71GasCircuit.mo");
+simulate(R71GasCircuit,startTime=0,stopTime=20.7,numberOfIntervals=2070,outputFormat="csv",fileNamePrefix="R71GasCircuit");
+getErrorString();
