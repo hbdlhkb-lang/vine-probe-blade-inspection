@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-# R71 parameter version v0.3. Sources: OpenModelica R71GasCircuit and Abaqus ODB postprocessor.
-"""Plot gas boundary curves and Abaqus signed tip/energy summaries."""
-import argparse,csv,json,os
+# R71 v0.3 plotting utility; never renders missing energy as zero.
+"""Plot SI gas boundary curves, signed tip motion and energy summaries."""
+import argparse,csv,json,os,math
 import matplotlib.pyplot as plt
-
 def read_csv(path):
     with open(path,"r",newline="",encoding="utf-8-sig") as f:
         return list(csv.DictReader(f))
-
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("--gas",default="openmodelica/R71_gas_boundary.csv")
@@ -27,8 +25,7 @@ def main():
         plt.figure(); plt.plot(t,y); plt.xlabel("Time [s]"); plt.ylabel(label); plt.grid(True)
         plt.tight_layout(); plt.savefig(os.path.join(a.out,name+".png"),dpi=180); plt.close()
     if a.fields:
-        rows=read_csv(a.fields)
-        tt=[float(r["time_s"]) for r in rows]
+        rows=read_csv(a.fields); tt=[float(r["time_s"]) for r in rows]
         key="tip_U1_max_signed_mm"
         if rows and key in rows[0]:
             yy=[float(r[key]) if r.get(key) not in ("",None) else float("nan") for r in rows]
@@ -37,9 +34,10 @@ def main():
             plt.tight_layout(); plt.savefig(os.path.join(a.out,"signed_tip_x.png"),dpi=180); plt.close()
     if a.post:
         with open(a.post,"r",encoding="utf-8") as f: d=json.load(f)
-        labels=["ALLKE/ALLIE","ALLAE/ALLIE"]
         vals=[d.get("max_ALLKE_ALLIE"),d.get("max_ALLAE_ALLIE")]
-        plt.figure(); plt.bar(labels,[float(v) if v is not None else 0.0 for v in vals])
+        if d.get("status")=="FAIL_MISSING_ENERGY_HISTORY" or any(v is None for v in vals):
+            raise SystemExit("FAIL: energy history missing; refusing to plot missing ratios as zero")
+        plt.figure(); plt.bar(["ALLKE/ALLIE","ALLAE/ALLIE"],[float(v) for v in vals])
         plt.axhline(.05,linestyle="--"); plt.ylabel("Maximum energy ratio")
         plt.tight_layout(); plt.savefig(os.path.join(a.out,"energy_ratios.png"),dpi=180); plt.close()
     print("Plots saved to",a.out)
