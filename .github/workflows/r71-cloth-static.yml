@@ -1,0 +1,33 @@
+name: R71 Genesis Cloth static validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "code/R71_pneumatic/genesis/r71_genesis_cloth.py"
+      - "code/R71_pneumatic/genesis/r71_cloth_check.py"
+      - "code/R71_pneumatic/genesis/README.md"
+      - "code/R71_pneumatic/r71_params_v0_3.json"
+      - ".github/workflows/r71-cloth-static.yml"
+  pull_request:
+    paths:
+      - "code/R71_pneumatic/genesis/r71_genesis_cloth.py"
+      - "code/R71_pneumatic/genesis/r71_cloth_check.py"
+      - "code/R71_pneumatic/r71_params_v0_3.json"
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile new and compatibility entry points
+        run: |
+          python -m py_compile code/R71_pneumatic/genesis/r71_genesis_cloth.py
+          python -m py_compile code/R71_pneumatic/genesis/r71_cloth_check.py
+          python -m py_compile code/R71_pneumatic/genesis/r71_genesis_preflight.py
+          python -m py_compile code/R71_pneumatic/genesis/r71_preflight_check.py
+      - name: Run R71 static audit
+        run: python code/R71_pneumatic/genesis/r71_cloth_check.py
