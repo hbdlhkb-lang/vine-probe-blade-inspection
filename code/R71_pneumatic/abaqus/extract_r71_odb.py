@@ -1,97 +1,156 @@
 #!/usr/bin/env python
-# R71 parameter version v0.3. Abaqus odbAccess post-processor.
-# Signed axial displacement is retained; never abs() or vector magnitude.
+# R71 v0.3. Abaqus odbAccess post-processor; missing energy history is a hard FAIL.
 from __future__ import print_function
 import os,sys,csv,json
 from odbAccess import openOdb
-
+def find_set(repo,suffix):
+    target=suffix.upper()
+    for name in repo.keys():
+        if name.upper()==target or name.upper().endswith("."+target):
+            return repo[name]
+    return None
+def interp(series,t):
+    if not series: return None
+    if t<=series[0][0]: return series[0][1]
+    if t>=series[-1][0]: return series[-1][1]
+    lo=0
+    for hi in range(1,len(series)):
+        if series[hi][0]>=t:
+            t0,v0=series[hi-1]; t1,v1=series[hi]
+            if t1==t0: return v1
+            return v0+(v1-v0)*(t-t0)/(t1-t0)
+    return series[-1][1]
+def max_ratio(num,den):
+    if not num or not den: return None
+    q=[]
+    for t,v in num:
+        d=interp(den,t)
+        if d is not None and abs(d)>1e-12: q.append(abs(v)/abs(d))
+    return max(q) if q else None
+def export_color_rows(frame,field_name,region,field_key,rows):
+    if field_name not in frame.fieldOutputs or region is None: return
+    subset=frame.fieldOutputs[field_name].getSubset(region=region)
+    for v in subset.values:
+        rec={"frame":int(frame.incrementNumber),"time_s":float(frame.frameValue),
+             "element_label":int(getattr(v,"elementLabel",-1)),
+             "integration_point":int(getattr(v,"integrationPoint",-1))}
+        if field_name=="S":
+            rec["min_principal_MPa"]=float(v.minPrincipal) if hasattr(v,"minPrincipal") else None
+        elif field_name=="LE":
+            data=v.data
+            rec["LE_components"]=";".join("%.9g"%float(x) for x in data)
+            rec["LE_max_abs"]=max([abs(float(x)) for x in data]) if hasattr(data,"__iter__") else abs(float(data))
+        elif field_name=="PEEQ":
+            rec["PEEQ"]=float(v.data)
+        rows.append(rec)
 def main():
-    if len(sys.argv)<2:
-        raise RuntimeError("Usage: abaqus python extract_r71_odb.py job.odb")
+    if len(sys.argv)<2: raise RuntimeError("Usage: abaqus python extract_r71_odb.py job.odb")
     path=sys.argv[1]
     odb=openOdb(path=path,readOnly=True)
-    step=odb.steps[list(odb.steps.keys())[-1]]
-    tipset=odb.rootAssembly.nodeSets["TIP"]
-    rows=[]
-    hist={}
-    for rn,reg in step.historyRegions.items():
-        for key,h in reg.historyOutputs.items():
-            ku=key.upper()
-            if ku in ("ALLIE","ALLAE","ALLKE","ALLWK","PCAV","CVOL","CTEMP","CMASS","MINFL"):
-                hist[ku]=[(float(t),float(v)) for t,v in h.data]
-    for i,fr in enumerate(step.frames):
-        row={"frame":i,"time_s":float(fr.frameValue)}
-        for key in ("S","LE","PEEQ","CPRESS","CDISP","U"):
-            if key not in fr.fieldOutputs:
-                row[key+"_available"]=False
-                continue
-            vals=fr.fieldOutputs[key].values
-            row[key+"_available"]=True
-            if key=="S":
-                q=[float(v.minPrincipal) for v in vals if hasattr(v,"minPrincipal")]
+    try:
+        step=odb.steps[list(odb.steps.keys())[-1]]
+        asm=odb.rootAssembly
+        tipset=asm.nodeSets.get("TIP")
+        instances=list(asm.instances.values())
+        tube_inst=None
+        for inst in instances:
+            if find_set(inst.elementSets,"R71_ALL_MEMBRANE_ELSET") is not None:
+                tube_inst=inst; break
+        if tube_inst is None:
+            for inst in instances:
+                if "TUBE" in inst.name.upper(): tube_inst=inst; break
+        all_membrane=find_set(tube_inst.elementSets,"R71_ALL_MEMBRANE_ELSET") if tube_inst else None
+        inner_set=find_set(tube_inst.elementSets,"R71_INNER_WALL_TRACK_ELSET") if tube_inst else None
+        fold_set=find_set(tube_inst.elementSets,"R71_FOLD_OUTER_TRACK_ELSET") if tube_inst else None
+        rows=[]; hist={}; fold_colors=[]; inner_colors=[]
+        for rn,reg in step.historyRegions.items():
+            for key,h in reg.historyOutputs.items():
+                ku=key.upper()
+                if ku in ("ALLIE","ALLAE","ALLKE","ALLWK","PCAV","CVOL","CTEMP","CMASS","MINFL"):
+                    # Prefer assembly-level energy history if duplicate region keys exist.
+                    if ku not in hist or "ASSEMBLY" in rn.upper():
+                        hist[ku]=[(float(t),float(v)) for t,v in h.data]
+        for i,fr in enumerate(step.frames):
+            row={"frame":i,"time_s":float(fr.frameValue)}
+            fo=fr.fieldOutputs
+            for key in ("S","LE","PEEQ","CPRESS","CDISP","U"):
+                row[key+"_available"]=key in fo
+            stress_region=all_membrane if all_membrane is not None else None
+            if "S" in fo:
+                sv=fo["S"].getSubset(region=stress_region).values if stress_region is not None else fo["S"].values
+                q=[float(v.minPrincipal) for v in sv if hasattr(v,"minPrincipal")]
                 row["S_min_principal_min_MPa"]=min(q) if q else None
-            elif key=="PEEQ":
-                q=[float(v.data) for v in vals]
+            if "PEEQ" in fo:
+                pv=fo["PEEQ"].getSubset(region=all_membrane).values if all_membrane is not None else fo["PEEQ"].values
+                q=[float(v.data) for v in pv]
                 row["PEEQ_max"]=max(q) if q else None
-            elif key=="CPRESS":
-                q=[float(v.data) for v in vals]
+            if "CPRESS" in fo:
+                q=[float(v.data) for v in fo["CPRESS"].values]
                 row["CPRESS_max_MPa"]=max(q) if q else None
-            elif key=="U":
-                q=[float(v.data[0]) for v in vals]
+            if "CDISP" in fo:
+                q=[float(v.data) for v in fo["CDISP"].values]
+                row["CDISP_max_mm"]=max(q) if q else None
+            if "U" in fo:
+                uv=fo["U"].values
+                q=[float(v.data[0]) for v in uv]
                 row["U1_min_signed_mm"]=min(q) if q else None
                 row["U1_max_signed_mm"]=max(q) if q else None
-                tv=fr.fieldOutputs["U"].getSubset(region=tipset).values
+                tv=fo["U"].getSubset(region=tipset).values if tipset is not None else []
                 tq=[float(v.data[0]) for v in tv]
                 row["tip_U1_min_signed_mm"]=min(tq) if tq else None
                 row["tip_U1_max_signed_mm"]=max(tq) if tq else None
-        rows.append(row)
-    def ratio(num,den):
-        if num not in hist or den not in hist:
-            return None
-        d=dict(hist[den])
-        q=[abs(v)/abs(d[t]) for t,v in hist[num] if t in d and abs(d[t])>1e-12]
-        return max(q) if q else None
-    ke=ratio("ALLKE","ALLIE")
-    ae=ratio("ALLAE","ALLIE")
-    positive=[r for r in rows if r.get("tip_U1_max_signed_mm") is not None and r["tip_U1_max_signed_mm"]>0]
-    first_positive=positive[0] if positive else None
-    pcav=hist.get("PCAV",[])
-    onset_p=None
-    if first_positive and pcav:
-        tt=first_positive["time_s"]
-        onset_p=min(pcav,key=lambda z:abs(z[0]-tt))[1]*1000.0
-    cmass=hist.get("CMASS",[])
-    mass_change=None
-    if len(cmass)>1 and abs(cmass[0][1])>1e-15:
-        mass_change=(cmass[-1][1]-cmass[0][1])/cmass[0][1]
-    result={
-        "parameter_version":"v0.3",
-        "odb":os.path.basename(path),
-        "frames":len(rows),
-        "max_ALLKE_ALLIE":ke,
-        "max_ALLAE_ALLIE":ae,
-        "quasi_static_pass":bool(ke is not None and ae is not None and ke<0.05 and ae<0.05),
-        "preferred_below_2pct":bool(ke is not None and ae is not None and ke<0.02 and ae<0.02),
-        "energy_missing_means_fail":True,
-        "tip_progression_mm":positive[-1]["tip_U1_max_signed_mm"] if positive else 0.0,
-        "first_positive_tip_time_s":first_positive["time_s"] if first_positive else None,
-        "onset_pressure_kPa_gauge":onset_p,
-        "CMASS_fractional_change":mass_change,
-        "CMASS_fractional_change_is_gas_inflow_not_mass_scaling":True,
-        "mass_scaling_added_mass":"not applied by generator; verify .sta/.msg",
-        "history":hist,
-        "field_rows":rows
-    }
-    stem=os.path.splitext(path)[0]
-    with open(stem+"_R71_post.json","w") as f:
-        json.dump(result,f,indent=2)
-    with open(stem+"_R71_fields.csv","w",newline="") as f:
-        keys=sorted(set(k for r in rows for k in r))
-        w=csv.DictWriter(f,fieldnames=keys)
-        w.writeheader()
-        w.writerows(rows)
-    odb.close()
-    print(json.dumps({k:v for k,v in result.items() if k not in ("history","field_rows")},indent=2))
-
-if __name__=="__main__":
-    main()
+            if "S" in fo and fold_set is not None:
+                fs=fo["S"].getSubset(region=fold_set).values
+                fq=[float(v.minPrincipal) for v in fs if hasattr(v,"minPrincipal")]
+                row["fold_S_min_principal_min_MPa"]=min(fq) if fq else None
+            export_color_rows(fr,"S",fold_set,"S",fold_colors)
+            export_color_rows(fr,"LE",fold_set,"LE",fold_colors)
+            export_color_rows(fr,"PEEQ",fold_set,"PEEQ",fold_colors)
+            export_color_rows(fr,"S",inner_set,"S",inner_colors)
+            export_color_rows(fr,"LE",inner_set,"LE",inner_colors)
+            export_color_rows(fr,"PEEQ",inner_set,"PEEQ",inner_colors)
+            rows.append(row)
+        ke=max_ratio(hist.get("ALLKE",[]),hist.get("ALLIE",[]))
+        ae=max_ratio(hist.get("ALLAE",[]),hist.get("ALLIE",[]))
+        energy_missing=(ke is None or ae is None)
+        positive=[r for r in rows if r.get("tip_U1_max_signed_mm") is not None and r["tip_U1_max_signed_mm"]>0]
+        pcav=hist.get("PCAV",[]); onset_p=None
+        if positive and pcav:
+            onset_p=interp(pcav,positive[0]["time_s"])*1000.0
+        cmass=hist.get("CMASS",[]); mass_change=None
+        if len(cmass)>1 and abs(cmass[0][1])>1e-15:
+            mass_change=(cmass[-1][1]-cmass[0][1])/cmass[0][1]
+        status="FAIL_MISSING_ENERGY_HISTORY" if energy_missing else ("PASS_ENERGY_GATE" if ke<.05 and ae<.05 else "FAIL_ENERGY_GATE")
+        result={
+            "parameter_version":"v0.3","odb":os.path.basename(path),"frames":len(rows),"status":status,
+            "max_ALLKE_ALLIE":ke,"max_ALLAE_ALLIE":ae,
+            "quasi_static_pass":bool(not energy_missing and ke<.05 and ae<.05),
+            "preferred_below_2pct":bool(not energy_missing and ke<.02 and ae<.02),
+            "energy_missing_means_fail":True,
+            "tip_progression_mm":positive[-1]["tip_U1_max_signed_mm"] if positive else 0.0,
+            "first_positive_tip_time_s":positive[0]["time_s"] if positive else None,
+            "onset_pressure_kPa_gauge":onset_p,
+            "CMASS_fractional_change":mass_change,
+            "CMASS_fractional_change_is_gas_inflow_not_mass_scaling":True,
+            "mass_scaling_added_mass":"not applied by generator; verify .sta/.msg",
+            "inner_wall_tracking_set_found":inner_set is not None,
+            "fold_outer_tracking_set_found":fold_set is not None,
+            "fold_tracking_is_bounding_box_envelope_not_verified_exact_180deg_locus":True,
+            "min_principal_stress_scope":"R71_ALL_MEMBRANE_ELSET when present; otherwise whole model",
+            "history":hist,"field_rows":rows}
+        stem=os.path.splitext(path)[0]
+        with open(stem+"_R71_post.json","w") as f: json.dump(result,f,indent=2)
+        with open(stem+"_R71_fields.csv","w") as f:
+            keys=sorted(set(k for r in rows for k in r))
+            w=csv.DictWriter(f,fieldnames=keys); w.writeheader(); w.writerows(rows)
+        for name,data in (("fold_color",fold_colors),("inner_wall_color",inner_colors)):
+            if data:
+                keys=sorted(set(k for r in data for k in r))
+                with open(stem+"_R71_"+name+".csv","w") as f:
+                    w=csv.DictWriter(f,fieldnames=keys); w.writeheader(); w.writerows(data)
+        print(json.dumps({k:v for k,v in result.items() if k not in ("history","field_rows")},indent=2))
+        if energy_missing:
+            raise RuntimeError("FAIL: ALLKE/ALLIE or ALLAE/ALLIE history is missing; do not treat as quasi-static pass")
+    finally:
+        odb.close()
+if __name__=="__main__": main()
