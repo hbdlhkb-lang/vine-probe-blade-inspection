@@ -78,7 +78,7 @@ def strip_competing_pressure(text):
             if len(c)>=3 and c[1]=="8" and c[2]=="8":
                 raise ValueError("DOF-8 boundary remains after pressure-BC removal: "+line)
     return text
-def gas_patch(text,rows,temp=293.15):
+def gas_patch(text,rows,temp_k=293.15,explicit_duration_s=3.0):
     matches=list(re.finditer(r"(?im)^\*FLUID CAVITY[^\n]*$",text))
     if len(matches)!=1: raise ValueError("Expected exactly one exported *FLUID CAVITY; found %d"%len(matches))
     m=matches[0]; line=m.group(0)
@@ -103,7 +103,7 @@ def gas_patch(text,rows,temp=293.15):
     # Abaqus syntax: FLUID BEHAVIOR has NAME only; MOLECULAR WEIGHT defines ideal-gas behavior.
     text=text[:pos]+"*FLUID BEHAVIOR, NAME=R71_IDEAL_AIR\n*MOLECULAR WEIGHT\n2.897e-5\n"+text[pos:]
     if re.search(r"(?im)^\*PHYSICAL CONSTANTS",text):
-        text=re.sub(r"(?im)^\*PHYSICAL CONSTANTS[^\n]*$","*PHYSICAL CONSTANTS, UNIVERSAL GAS CONSTANT=8314., ABSOLUTE ZERO=0.",text,count=1)
+        text=re.sub(r"(?im)^\*PHYSICAL CONSTANTS[^\n]*$","*PHYSICAL CONSTANTS, UNIVERSAL GAS CONSTANT=8314., ABSOLUTE ZERO=-273.15",text,count=1)
     else:
         pos=text.upper().find("*MATERIAL")
         if pos<0: raise ValueError("No model-data insertion point for physical constants")
@@ -111,9 +111,9 @@ def gas_patch(text,rows,temp=293.15):
     text=strip_competing_pressure(text)
     text=re.sub(r"(?ims)^\*INITIAL CONDITIONS, TYPE=(?:FLUID PRESSURE|TEMPERATURE)[^\n]*\n.*?(?=^\*|\Z)","",text)
     refname=ref.group(1)
-    initial="*INITIAL CONDITIONS, TYPE=FLUID PRESSURE\n"+refname+"\n0.0\n*INITIAL CONDITIONS, TYPE=TEMPERATURE\n"+refname+"\n"+str(temp)+"\n"
+    # Abaqus temperature scale is Celsius here: ABSOLUTE ZERO=-273.15; Modelica CSV remains Kelvin.\n    temp_c=temp_k-273.15\n    initial="*INITIAL CONDITIONS, TYPE=FLUID PRESSURE\\n"+refname+"\\n0.0\\n*INITIAL CONDITIONS, TYPE=TEMPERATURE\\n"+refname+"\\n"+str(temp_c)+"\\n"
     table="*FLUID INFLATOR PROPERTY, NAME=R71_PUMP_PROP, TYPE=TEMPERATURE AND MASS\n"
-    fe_duration=0.3; ramp_duration=0.003; source_duration=rows[-1][0]
+    fe_duration=float(explicit_duration_s); ramp_duration=min(0.003,fe_duration*0.01); source_duration=rows[-1][0]\n    if fe_duration<=0 or ramp_duration<=0: raise ValueError("Explicit duration must be positive")
     time_scale=fe_duration/source_duration
     mass_correction=ramp_mass_correction(rows,time_scale,ramp_duration)
     for t,md_kg,md_tonne,pa,pg in rows:
@@ -142,7 +142,7 @@ def main():
     p.add_argument("--inp",required=True); p.add_argument("--gas-csv",required=True)
     p.add_argument("--station",choices=("18m","50m"),required=True)
     p.add_argument("--length-mm",type=float,default=300); p.add_argument("--wall-mesh-mm",type=float,default=20)
-    p.add_argument("--elastic-contrast",action="store_true"); p.add_argument("--nu",type=float,default=.35)
+    p.add_argument("--elastic-contrast",action="store_true"); p.add_argument("--nu",type=float,default=.35)\n    p.add_argument("--explicit-duration-s",type=float,default=3.0)
     a=p.parse_args()
     rows=gas_rows(a.gas_csv)
     with open(a.inp,"r",encoding="utf-8",errors="replace") as f: base=f.read()
@@ -162,7 +162,7 @@ def main():
     pos=base.upper().find("*ASSEMBLY")
     if pos<0: raise ValueError("No *ASSEMBLY")
     base=base[:pos]+rigid+base[pos:]
-    base=gas_patch(base,rows)
+    base=gas_patch(base,rows,explicit_duration_s=a.explicit_duration_s)
     pairpat=r"(?i)((?:[A-Za-z0-9_-]+\.)?PipeOuter)\s*,\s*(?:[A-Za-z0-9_-]+\.)?WallTop\s*,\s*IP_Wall"
     base,nassign=re.subn(pairpat,lambda m:m.group(1)+", R71_BLADE_WALLS, IP_Wall",base,count=1)
     if nassign!=1: raise ValueError("Could not redirect wall-film contact assignment to R71_BLADE_WALLS")
@@ -172,8 +172,8 @@ def main():
         deck=friction(friction(base,"IP_Self",mu),"IP_Wall",mu)
         if "R71_BLADE_WALLS" not in deck or "R71_ALL_WALLS, SNEG" not in deck or "CHECK NORMALS=YES" not in deck:
             raise ValueError("Required wall/cavity keyword missing in friction deck")
-        name="R71_%s_mu%.2f.inp"%(a.station,mu)
+        name="R71_%s_T%.2fs_mu%.2f.inp"%(a.station,a.explicit_duration_s,mu)
         with open(name,"w") as f: f.write("** R71 v0.3; mu wall-film=%.2f; mu film-film=%.2f; constant Coulomb\n"%(mu,mu)+deck)
         print("WROTE",name)
-    print("No solver run performed. Inspect closed cavity, contact sides and solver messages before submission.")
+    print("No solver run performed. duration=%.3fs; source=%.3fs; time compression=%.6gx; mass-flow acceleration factor=%.6gx (numerical mapping, NOT physical pump curve)."%(a.explicit_duration_s,rows[-1][0],rows[-1][0]/a.explicit_duration_s,rows[-1][0]/a.explicit_duration_s))
 if __name__=="__main__": main()
