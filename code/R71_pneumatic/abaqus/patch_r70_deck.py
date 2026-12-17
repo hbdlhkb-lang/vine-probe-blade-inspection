@@ -70,7 +70,9 @@ def main():
  pos=base.upper().find("*ASSEMBLY")
  base=base[:pos]+rigid+base[pos:]
  base=gas_patch(base,rows)
- # Route new station walls through the wall-film friction property; self-contact remains IP_Self.\n base,nassign=re.subn(r"(?i)PipeOuter\\s*,\\s*WallTop\\s*,\\s*IP_Wall","PipeOuter, R71_BLADE_WALLS, IP_Wall",base,count=1)\n if nassign!=1: raise ValueError("Could not redirect wall-film contact assignment to R71_BLADE_WALLS")
+ # Route new station walls through the wall-film friction property; self-contact remains IP_Self.
+ base,nassign=re.subn(r"(?i)PipeOuter\s*,\s*WallTop\s*,\s*IP_Wall","PipeOuter, R71_BLADE_WALLS, IP_Wall",base,count=1)
+ if nassign!=1: raise ValueError("Could not redirect wall-film contact assignment to R71_BLADE_WALLS")
  for mu in (0,.2,.3,.4,.8):
   deck=friction(friction(base,"IP_Self",mu),"IP_Wall",mu)
   out="** R71 v0.3 mu wall-film=%.2f; mu film-film=%.2f; constant Coulomb\n"%(mu,mu)+deck
