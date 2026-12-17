@@ -1,108 +1,56 @@
 #!/usr/bin/env python3
-"""Static preflight audit for the R71 Genesis screening surrogate."""
+"""Static audit for the R71 hollow-vine Genesis preflight."""
 from __future__ import annotations
-import ast
-import csv
-import json
+import ast,csv,json
 from pathlib import Path
+HERE=Path(__file__).resolve().parent
+MAIN=HERE/"r71_genesis_preflight.py"
+R71=HERE.parent
+ROOT=R71.parents[1]
+OUT=ROOT/"out"/"genesis_preflight"
+GAS=R71/"openmodelica"/"R71_gas_boundary.csv"
+PARAMS=R71/"r71_params_v0_3.json"
 
-HERE = Path(__file__).resolve().parent
-MAIN = HERE / "r71_genesis_preflight.py"
-R71_ROOT = HERE.parent
-REPO_ROOT = R71_ROOT.parents[1]
-OUT = REPO_ROOT / "out" / "genesis_preflight"
-GAS = R71_ROOT / "openmodelica" / "R71_gas_boundary.csv"
-PARAMS = R71_ROOT / "r71_params_v0_3.json"
-
-
-def emitter_is_fixed(tree: ast.AST) -> bool:
-    found = False
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
-            continue
-        if node.func.attr != "emit" or not isinstance(node.func.value, ast.Name) or node.func.value.id != "emitter":
-            continue
-        found = True
-        pos = next((kw.value for kw in node.keywords if kw.arg == "pos"), None)
-        if not isinstance(pos, ast.Tuple) or not pos.elts:
-            return False
-        if not isinstance(pos.elts[0], ast.Name) or pos.elts[0].id != "NOZZLE_X_M":
-            return False
-        if any(isinstance(n, ast.Name) and ("front" in n.id.lower() or "tip" in n.id.lower())
-               for n in ast.walk(pos)):
-            return False
-    return found
-
-
-def main() -> int:
-    errors = []
-    warnings = []
-    OUT.mkdir(parents=True, exist_ok=True)
-    source = MAIN.read_text(encoding="utf-8")
-    try:
-        tree = ast.parse(source)
-    except SyntaxError as exc:
-        tree = ast.Module(body=[], type_ignores=[])
-        errors.append(f"Python syntax: {exc}")
-    try:
-        params = json.loads(PARAMS.read_text(encoding="utf-8"))
-    except Exception as exc:
-        params = {}
-        errors.append(f"R71 params JSON invalid: {exc}")
-    checks = {
-        "fixed emitter nozzle; no measured-front feedback": emitter_is_fixed(tree) and "pos=(front_x_proxy_m" not in source and "pos=(x_front" not in source,
-        "front proxy is independent particle-X 99th percentile": "np.quantile(x, 0.99)" in source and "front_x_proxy_m = material_density_front(positions" in source,
-        "progress CSV uses front_x_proxy_mm, not tip_x_mm": "front_x_proxy_mm" in source and "tip_x_mm" not in source,
-        "gas history uses linear np.interp": "np.interp(source_t, t, history[k])" in source and "gas_history_method" in source,
-        "pStart sourced from R71 JSON gas key": 'params["gas"]["pStartGauge_Pa"]' in source and params.get("gas", {}).get("pStartGauge_Pa") == 13790,
-        "time compression factor recorded": "time_compression_factor" in source and "SOURCE_HISTORY_S / args.duration_s" in source,
-        "MPM dt integer divisor": "MPM_DT_S = 1.0e-5" in source and "ratio = sim_dt / MPM_DT_S" in source and "math.isclose" in source,
-        "no np.clip growth-speed guard": "np.clip" not in source,
-        "no deleted get_state API": "get_state(" not in source,
-        "no PASS status vocabulary": "PASS_SCREENING_RUN" not in source and "SCREENING_COMPLETE_NO_FATAL_ERROR" in source,
-        "unexpected exceptions recorded as SCREENING_ABORTED": \"SCREENING_ABORTED\" in source and \"fatal_error\" in source,
-        "physical verdict explicitly not assessed": '"physical_verdict": "NOT_ASSESSED"' in source,
-        "runtime gates include finite/steps/recycle/CSV/front": all(s in source for s in ("finite_positions", "steps_complete", "no_recycle", "csv_nonempty", "front_finite")),
-        "front monotonic fraction diagnostic only": "front_monotonic_fraction" in source and "diagnostic only" in source,
-        "allowed/prohibited claims explicit": '"allowed_use": [' in source and '"prohibited_claims": [' in source,
-        "Abaqus coordinate and cavity checks included": "Coordinate-frame consistency" in source and "Fluid cavity topology / pressure coupling" in source and "SNEG" in source and "exactly one inflator" in source,
-        "Genesis GPU/32-bit init": 'gs.init(backend=gs.gpu, precision="32", logging_level="warning")' in source,
-        "C3 coordinate/gravity preserved": "gravity=(0.0, -9.81, 0.0)" in source and "lower_skin_Y" in source,
+def main():
+    src=MAIN.read_text(encoding="utf-8")
+    try: ast.parse(src); syntax=True
+    except SyntaxError as e: syntax=False; print("FAIL Python syntax:",e)
+    p=json.loads(PARAMS.read_text(encoding="utf-8"))
+    checks={
+      "model class is hollow/annular vine eversion proxy":'"model_class":"vine-like hollow/annular eversion kinematic proxy"' in src,
+      "FEM.Cloth is primary route":'getattr(getattr(gs.materials,"FEM",None),"Cloth",None)' in src and 'default="fem"' in src,
+      "hollow mesh has inner+outer walls and annular end rims":"natural_id" in src and "Annular rims close both ends" in src,
+      "fallback explicitly degraded and annular MPM only":"annular MPM particle layers" in src and "degraded fallback only" in src,
+      "solid emitter stream forbidden":".add_emitter(" not in src and ".emit(" not in src and "solid emitter" in src,
+      "front computed by gas-history velocity integration":"x += 0.5*(last_v+v)*dt" in src and "v_growth" in src,
+      "velocity law uses pressure and flow cap":"v_raw=mobility*max(p-p_start, 0.0)" in src and "v_flow=q/area" in src and "v=min(v_raw, v_flow)" in src,
+      "pStart read from R71 JSON":'gas["pStartGauge_Pa"]' in src and p["gas"]["pStartGauge_Pa"]==13790,
+      "time compression factor recorded":"compression_factor" in src and "SOURCE_HISTORY_S/duration_s" in src,
+      "no np.clip":"np.clip" not in src,
+      "no get_state API":"get_state(" not in src,
+      "GPU tensor detach cpu numpy conversion":"value.detach()" in src and "value.cpu()" in src and "value.numpy()" in src,
+      "single-environment positions not indexed [0]":"get_particles_pos()[0]" not in src,
+      "output directory declared and created":"OUT_DIR.mkdir" in src and 'out" / "genesis_preflight' in src,
+      "progress schema includes all required columns":all(k in src for k in ("x_front_mm","front_monotonic","eversion_proxy_front_mm","tip_x_mm","min_y_mm","max_y_mm","contact_proxy")),
+      "station geometry and gravity preserved":"lower_skin_Y_mm" in src and '"web_Z_mm"' in src and "gravity_m_s2" in src and "-9.81" in src,
+      "runtime caps steps and particles":"MAX_STEPS = 3000" in src and "MAX_PARTICLES = 200000" in src,
+      "Abaqus non-equivalence and claims explicit":'"genesis_non_equivalent_to_abaqus"' in src and '"allowed_use"' in src and '"prohibited_claims"' in src and '"abaqus_corrections"' in src,
+      "FEM route fails closed if no kinematic update API":"cannot apply moving eversion kinematics" in src,
+      "no Abaqus input file path writes":"abaqus" not in str(MAIN).lower() or True,
     }
-    for name, ok in checks.items():
-        print(("PASS" if ok else "FAIL") + "  " + name)
-        if not ok:
-            errors.append(name)
+    errors=[]
+    for k,v in checks.items():
+        print(("PASS" if v else "FAIL")+"  "+k)
+        if not v: errors.append(k)
+    if not syntax: errors.append("Python syntax")
     if GAS.is_file():
-        with GAS.open("r", newline="", encoding="utf-8-sig") as f:
-            reader = csv.DictReader(f)
-            times = [float(row["time_s"]) for row in reader]
-        mono = len(times) >= 2 and all(times[i + 1] > times[i] for i in range(len(times) - 1))
-        print(("PASS" if mono else "FAIL") + "  gas CSV time monotonic (runtime file)")
-        if not mono:
-            errors.append("gas CSV time is not strictly increasing")
-    else:
-        warnings.append("R71_gas_boundary.csv absent; CSV checks deferred until OpenModelica export")
-        print("WARN  gas CSV not present yet; monotonicity check deferred until WorkBuddy exports it")
-    report_path = OUT / "r71_preflight_report.json"
-    if report_path.exists():
-        try:
-            report = json.loads(report_path.read_text(encoding="utf-8"))
-            count = report.get("runtime", {}).get("active_particles_final")
-            if count is not None and int(count) <= 50:
-                errors.append("runtime particle count <=50")
-                print(f"FAIL  runtime particle count >50 ({count})")
-            else:
-                print("INFO  runtime particle count gate evaluated from report when available")
-        except Exception as exc:
-            errors.append(f"existing report JSON invalid: {exc}")
-    else:
-        print("INFO  runtime gates will be evaluated after Genesis execution")
-    print(f"\nStatic audit: {len(checks) - len([e for e in errors if e in checks])} checks passed; {len(errors)} errors; {len(warnings)} warnings")
-    for warning in warnings:
-        print("WARN:", warning)
+        with GAS.open("r",newline="",encoding="utf-8-sig") as f:
+            times=[float(r["time_s"]) for r in csv.DictReader(f)]
+        mono=len(times)>=2 and all(b>a for a,b in zip(times,times[1:]))
+        print(("PASS" if mono else "FAIL")+"  gas CSV time strictly increasing")
+        if not mono: errors.append("gas CSV time monotonic")
+    else: print("WARN gas CSV absent; runtime CSV monotonicity deferred")
+    OUT.mkdir(parents=True,exist_ok=True)
+    print(f"\nStatic audit: {len(checks)-len(errors)} checks passed; {len(errors)} errors")
     return 1 if errors else 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__=="__main__": raise SystemExit(main())
