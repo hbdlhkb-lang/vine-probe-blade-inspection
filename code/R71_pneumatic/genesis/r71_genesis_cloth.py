@@ -236,7 +236,8 @@ def inspect_genesis_api(gs: Any) -> dict[str, Any]:
     }
 
 
-def add_blade_walls(gs: Any, scene: Any, params: dict[str, Any], mu: float) -> None:
+def add_blade_walls(gs: Any, scene: Any, params: dict[str, Any], mu: float) -> dict[str, Any]:
+    """Build four fixed cavity walls with face-to-face seams and no solid overlap."""
     tube = params["tube"]
     station = params["stations"]["18m"]
     lower_y = -float(tube["R_mm"]) / 1000.0 - 0.00030
@@ -246,36 +247,52 @@ def add_blade_walls(gs: Any, scene: Any, params: dict[str, Any], mu: float) -> N
         float(tube["segment_length_mm"]) + float(tube["inner_tail_short_mm"])
     ) / 1000.0
     center_x = 0.105
-    wall_thickness = 0.002
+    t = 0.002
+    inner_half_z = half_z - t
+    if inner_half_z <= 0 or upper_y - lower_y <= 0:
+        raise ValueError("Invalid blade cavity dimensions for non-overlapping wall layout")
     rigid = gs.materials.Rigid(
         rho=7850.0, friction=mu, coup_friction=mu, coup_type="ipc_only"
     )
+    # Skins terminate at the inner faces of the webs. Webs occupy the remaining
+    # edge strips; the four solids meet at faces instead of overlapping volumes.
     scene.add_entity(
         morph=gs.morphs.Box(
-            pos=(center_x, lower_y - wall_thickness / 2.0, 0.0),
-            size=(length_x, wall_thickness, 2.0 * half_z),
+            pos=(center_x, lower_y - t / 2.0, 0.0),
+            size=(length_x, t, 2.0 * inner_half_z),
             fixed=True,
         ),
         material=rigid,
     )
     scene.add_entity(
         morph=gs.morphs.Box(
-            pos=(center_x, upper_y + wall_thickness / 2.0, 0.0),
-            size=(length_x, wall_thickness, 2.0 * half_z),
+            pos=(center_x, upper_y + t / 2.0, 0.0),
+            size=(length_x, t, 2.0 * inner_half_z),
             fixed=True,
         ),
         material=rigid,
     )
-    for z_web in station["web_z_mm"]:
+    for sign in (-1.0, 1.0):
         scene.add_entity(
             morph=gs.morphs.Box(
-                pos=(center_x, 0.5 * (lower_y + upper_y), float(z_web) / 1000.0),
-                size=(length_x, upper_y - lower_y, wall_thickness),
+                pos=(center_x, 0.5 * (lower_y + upper_y),
+                     sign * (half_z - t / 2.0)),
+                size=(length_x, upper_y - lower_y, t),
                 fixed=True,
             ),
             material=rigid,
         )
-
+    return {
+        "layout": "non-overlapping face-to-face wall seams",
+        "lower_skin_y_m": lower_y - t / 2.0,
+        "upper_skin_y_m": upper_y + t / 2.0,
+        "skin_thickness_m": t,
+        "web_center_z_m": [-(half_z-t/2.0), half_z-t/2.0],
+        "web_thickness_m": t,
+        "skin_half_width_m": inner_half_z,
+        "rigid_rigid_contact_enabled": False,
+        "rigid_ground_contact_enabled": False,
+    }
 
 def write_initial_camera_frame(scene: Any, out_dir: Path) -> dict[str, Any]:
     """Best-effort Genesis camera render; never fabricates an image if API differs."""
@@ -680,167 +697,255 @@ def _render_batch_first(gs, scene, path):
 
 
 def main_u_fold() -> int:
-    """Three-phase extend/photo/retract hybrid replay; fold motion is prescribed."""
+    """Conservative single-cylinder FEM.Cloth + IPC run; U-fold is explicitly deferred."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gas-csv", type=Path, default=DEFAULT_GAS_CSV)
     parser.add_argument("--duration-s", type=float, default=20.7)
     parser.add_argument("--steps", type=int, default=207)
     parser.add_argument("--time-compression", type=float, default=None)
     parser.add_argument("--solver-dt-s", type=float, default=2.0e-4)
-    parser.add_argument("--front-start-mm", type=float, default=80.0)
-    parser.add_argument("--front-end-mm", type=float, default=900.0)
-    parser.add_argument("--tau-s", type=float, default=0.25)
-    parser.add_argument("--material-mode", choices=("r71-e-proxy","e-contrast"), default="r71-e-proxy")
+    parser.add_argument("--material-mode", choices=("r71-e-proxy", "e-contrast"), default="r71-e-proxy")
+    parser.add_argument("--mu", type=float, default=0.20)
+    parser.add_argument("--nu", type=float, choices=(0.35, 0.45), default=0.35)
     parser.add_argument("--no-render", action="store_true")
+    parser.add_argument("--viewer", action="store_true")
     args = parser.parse_args()
-    if args.steps < 2 or args.duration_s <= 0 or args.solver_dt_s <= 0:
-        parser.error("steps >= 2, duration > 0 and solver-dt > 0 required")
-    if args.duration_s > SOURCE_HISTORY_S:
-        parser.error("duration cannot exceed 20.7 s source history")
+    if args.steps < 1 or args.duration_s <= 0 or args.solver_dt_s <= 0:
+        parser.error("steps >= 1, duration > 0 and solver-dt > 0 required")
+    if args.duration_s > SOURCE_HISTORY_S or not 0 <= args.mu <= 0.8:
+        parser.error("duration must be <=20.7s and mu must be in [0,0.8]")
     params = read_params()
     gas = read_gas_history(args.gas_csv)
-    source_dt = args.duration_s/(args.steps-1)
+    source_dt = args.duration_s / max(args.steps - 1, 1)
     time_compression = (args.time_compression if args.time_compression is not None
-                        else args.solver_dt_s/source_dt)
+                        else args.solver_dt_s / max(source_dt, 1e-12))
     if time_compression <= 0:
         parser.error("time-compression must be positive")
-    solver_dt = source_dt*time_compression
+    solver_dt = source_dt * time_compression if args.steps > 1 else args.solver_dt_s
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+
     tube, film = params["tube"], params["film"]
     radius = float(tube["R_mm"]) / 1000.0
     thickness = float(tube["film_thickness_mm"]) / 1000.0
-    mu = 0.20
-    nu = float(film["nu_contrast"])
+    nu = args.nu
     if args.material_mode == "e-contrast":
         young = float(film["E_contrast_MPa"]) * 1e6
         material_label = "E_contrast=208MPa_separate_comparison"
     else:
-        # Explicit rough mapping for a runnable Cloth material; not C10 equivalence.
+        # Explicit numerical proxy only; this is not a Neo-Hookean C10 conversion.
         young = 2.0 * float(film["C10_MPa"]) * 1e6 * (1.0 + nu)
         material_label = "assumed_E_from_C10_not_equivalent"
+
     import genesis as gs
     gs.init(backend=gs.gpu, precision="32", logging_level="warning")
-    front0, front1 = args.front_start_mm/1000.0, args.front_end_mm/1000.0
-    vertices, faces, fold_ids = _u_fold_mesh(front0, radius)
-    shell_path = OUT_DIR / "r71_u_fold_thin_shell.obj"
+    # Deliberately use a single, non-folded, open-ended shell. The prior U-turn
+    # surface failed IPC self-distance validation before the first solver step.
+    vertices, faces = shell_cylinder_mesh(
+        radius, (float(tube["segment_length_mm"]) +
+                 float(tube["inner_tail_short_mm"])) / 1000.0
+    )
+    shell_path = OUT_DIR / "r71_single_cylinder_shell.obj"
     write_obj(shell_path, vertices, faces)
+
+    coupler_options = gs.options.IPCCouplerOptions(
+        contact_enable=True,
+        contact_friction_enable=True,
+        two_way_coupling=True,
+        enable_rigid_rigid_contact=False,
+        enable_rigid_ground_contact=False,
+    )
     scene = gs.Scene(
-        sim_options=gs.options.SimOptions(dt=solver_dt, substeps=1, gravity=(0.0,-9.81,0.0)),
+        sim_options=gs.options.SimOptions(
+            dt=solver_dt, substeps=1, gravity=(0.0, -9.81, 0.0)
+        ),
         fem_options=gs.options.FEMOptions(),
-        coupler_options=gs.options.IPCCouplerOptions(
-            contact_enable=True, contact_friction_enable=True, two_way_coupling=True),
-        show_viewer=False)
-    material = gs.materials.FEM.Cloth(E=young, nu=nu,
-        rho=float(film["density_kg_m3"]), thickness=thickness,
-        friction_mu=mu, model="stable_neohookean")
-    shell = scene.add_entity(morph=gs.morphs.Mesh(file=str(shell_path)), material=material)
-    add_blade_walls(gs, scene, params, mu)
+        coupler_options=coupler_options,
+        show_viewer=args.viewer,
+    )
+    material = gs.materials.FEM.Cloth(
+        E=young, nu=nu, rho=float(film["density_kg_m3"]),
+        thickness=thickness, friction_mu=args.mu,
+        model="stable_neohookean",
+    )
+    shell = scene.add_entity(
+        morph=gs.morphs.Mesh(file=str(shell_path)),
+        material=material,
+    )
+    wall_report = add_blade_walls(gs, scene, params, args.mu)
+    # Build is the critical gate. If it fails, do not write a success report.
     scene.build(n_envs=0)
+
     initial = to_numpy(shell.get_verts_pos())
-    n_theta = 16
+    n_theta = N_THETA
     tail_ids = np.arange(n_theta, dtype=np.int32)
-    _constraint_call(shell, "set_vertex_constraints", tail_ids, initial[tail_ids])
-    fold_ready = False
-    sim_dt = solver_dt
-    photo_i = int(0.68*(args.steps-1))
-    retract_i = int(0.82*(args.steps-1))
-    p = np.maximum(gas["p_gauge_Pa"],0.0)
-    v = np.maximum(gas["v_growth_m_s"],0.0)
-    gain = float(np.dot(p,v)/max(float(np.dot(p,p)),1e-30))
-    lag_speed = 0.0
-    front = front0
-    rows, frames = [], []
-    if not args.no_render:
-        frames.append(_render_batch_first(gs,scene,OUT_DIR/"keyframe_000_initial.png"))
-    last_constraint = "not called"
-    for k in range(args.steps):
-        st = k*source_dt
-        pressure = float(np.interp(st,gas["time_s"],gas["p_gauge_Pa"]))
-        mdot = float(np.interp(st,gas["time_s"],gas["mdot_kg_s"]))
-        equilibrium = gain*max(pressure,0.0)
-        lag_speed += source_dt/(args.tau_s+source_dt)*(equilibrium-lag_speed)
-        if k < photo_i:
-            phase = "extend"
-            front = min(front1, front + lag_speed*source_dt)
-        elif k < retract_i:
-            phase = "photo"
-        else:
-            phase = "retract"
-            front = max(front0, front - lag_speed*source_dt)
-        new_vertices, _, new_fold_ids = _u_fold_mesh(front,radius)
-        # Kinematic shell morph is explicit: the solver does not discover this fold motion.
-        _set_entity_positions(shell,new_vertices)
-        try:
-            _constraint_call(shell,"update_constraint_targets",new_fold_ids,new_vertices[new_fold_ids])
-            fold_ready = True
-            last_constraint = "update_constraint_targets accepted"
-        except Exception as exc:
-            last_constraint = f"{type(exc).__name__}: {exc}"
-            if not fold_ready:
-                try:
-                    _constraint_call(shell,"set_vertex_constraints",new_fold_ids,new_vertices[new_fold_ids])
-                    fold_ready = True
-                    last_constraint = "set_vertex_constraints accepted (initial fold constraint)"
-                except Exception as exc2:
-                    last_constraint += f"; set_vertex_constraints: {type(exc2).__name__}: {exc2}"
-        scene.step()
-        state = to_numpy(shell.get_verts_pos())
-        if not np.all(np.isfinite(state)):
-            raise RuntimeError(f"Non-finite FEM state at source time {st:.6f}s")
-        rows.append({
-            "source_time_s":st,"simulation_time_s":st*time_compression,
-            "phase":phase,"p_gauge_Pa":pressure,"p_absolute_Pa":pressure+AMBIENT_PA,
-            "mdot_kg_s":mdot,"pressure_fit_lag_speed_m_s":lag_speed,
-            "prescribed_fold_front_x_m":front,"genesis_solved_fold_front_x_m":"",
-            "fold_constraint_accepted":fold_ready,"constraint_status":last_constraint,
-            "vertex_state_finite":True,"contact_count":"",
-        })
-        if not args.no_render and k in (photo_i,retract_i,args.steps-1):
-            tag = "photo" if k==photo_i else ("retract" if k==retract_i else "final")
-            frames.append(_render_batch_first(gs,scene,OUT_DIR/f"keyframe_{k:04d}_{tag}.png"))
-    csv_path = OUT_DIR/"r71_cloth_process.csv"
-    with csv_path.open("w",newline="",encoding="utf-8") as stream:
-        writer=csv.DictWriter(stream,fieldnames=list(rows[0].keys()))
-        writer.writeheader(); writer.writerows(rows)
-    report = {
-        "title":"R71 Genesis FEM.Cloth IPC U-fold hybrid proxy",
-        "status":"KINEMATIC_U_FOLD_PROXY_WITH_IPC_STEPS",
-        "genesis_version":getattr(gs,"__version__","unknown"),
-        "material":{"mode":material_label,"E_Pa":young,"nu":nu,"rho_kg_m3":film["density_kg_m3"],
-                    "thickness_m":thickness,"C10_D1_directly_used":False},
-        "geometry":{"type":"swept hollow tube midsurface with U-shaped return fold",
-                    "vertices":int(len(vertices)),"triangles":int(len(faces)),
-                    "fold_band_vertices":int(len(fold_ids)),"tube_radius_m":radius,
-                    "lower_skin_y_m":-radius-0.00030,"nominal_gap_m":0.00030,
-                    "web_z_m":[float(x)/1000 for x in params["stations"]["18m"]["web_z_mm"]]},
-        "gas_history":{"csv":str(args.gas_csv),"rows":int(len(gas["time_s"])),
-            "source_span_s":[float(gas["time_s"][0]),float(gas["time_s"][-1])],
-            "time_compression_factor":time_compression,
-            "Genesis_solver_dt_s":solver_dt,
-            "simulation_duration_s":args.duration_s*time_compression,
-            "pressure_to_speed_gain_m_per_s_Pa":gain,"first_order_lag_tau_s":args.tau_s,
-            "mapping":"least-squares fit of source v_growth against gauge pressure plus first-order lag; calibrated mapping, not validated constitutive law"},
-        "phases":{"extend_until_s":photo_i*source_dt,"photo_hold_until_s":retract_i*source_dt,
-                  "retract_to_front_start_mm":args.front_start_mm,
-                  "retract":"prescribed kinematic return; no reel/motor dynamics"},
-        "genesis_calculated":["FEM.Cloth state after scene.step","IPC/contact response to imposed shell geometry","finite vertex-state check"],
-        "assumed_or_mapped":["U-fold geometry and fold-front progression are prescribed","pressure-speed relation fitted to input CSV","effective E mapping is not equivalent to R71 C10/D1","blade wall dimensions from station 18m"],
-        "not_claimable":["pressure traction on shell faces","solver-emergent eversion","mass-conserving material feed/storage","validated topology transition","measured contact count","motor-based retraction","full blade prediction or physical validation"],
-        "degradation":{"fold":"kinematic shell morph plus FEMEntity constraints; not pressure-driven fold dynamics",
-            "pressure":"first-order pressure-to-front-speed map; no pressure load applied",
-            "contact_count":"blank; no verified extraction API",
-            "rendering":"BatchRenderer attempted first; any camera fallback/error is recorded"},
-        "constraint_api":{"fold_constraints_accepted":fold_ready,"last_status":last_constraint},
-        "keyframes":frames,
-        "outputs":{"shell_obj":str(shell_path),"process_csv":str(csv_path),
-                   "report_json":str(OUT_DIR/"r71_cloth_report.json")},
-        "warnings":["50mm OD and 48.5mm ID imply 0.75mm radial thickness, conflicting with 0.12mm film; values preserved separately.",
-                    "This is a kinematic U-fold proxy, not complete dynamic vine eversion.",
-                    "No synthetic gas CSV is created; actual OpenModelica history is required."]
+    constraint_status = {
+        "set_vertex_constraints": {"accepted": False, "signature": None, "error": None},
+        "update_constraint_targets": {"accepted": False, "signature": None, "error": None},
     }
-    (OUT_DIR/"r71_cloth_report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
-    print(json.dumps({"status":report["status"],"rows":len(rows),"constraint":last_constraint,
-                      "outputs":report["outputs"],"keyframes":frames},indent=2,ensure_ascii=False))
+    for method_name in ("set_vertex_constraints", "update_constraint_targets"):
+        fn = getattr(shell, method_name, None)
+        if callable(fn):
+            try:
+                constraint_status[method_name]["signature"] = str(inspect.signature(fn))
+            except Exception:
+                constraint_status[method_name]["signature"] = "signature unavailable"
+    try:
+        _constraint_call(shell, "set_vertex_constraints", tail_ids, initial[tail_ids])
+        constraint_status["set_vertex_constraints"]["accepted"] = True
+    except Exception as exc:
+        constraint_status["set_vertex_constraints"]["error"] = f"{type(exc).__name__}: {exc}"
+    if constraint_status["set_vertex_constraints"]["accepted"]:
+        try:
+            _constraint_call(shell, "update_constraint_targets", tail_ids, initial[tail_ids])
+            constraint_status["update_constraint_targets"]["accepted"] = True
+        except Exception as exc:
+            constraint_status["update_constraint_targets"]["error"] = f"{type(exc).__name__}: {exc}"
+
+    rows = []
+    frames = []
+    if not args.no_render:
+        frames.append(_render_batch_first(gs, scene, OUT_DIR / "keyframe_000_initial.png"))
+    step_errors = []
+    for k in range(args.steps):
+        source_time = (args.duration_s * k / max(args.steps - 1, 1))
+        pressure = float(np.interp(source_time, gas["time_s"], gas["p_gauge_Pa"]))
+        mdot = float(np.interp(source_time, gas["time_s"], gas["mdot_kg_s"]))
+        # The gas history is sampled and recorded, but no pressure load is applied
+        # and no U-fold front is inferred in this conservative fallback.
+        try:
+            scene.step()
+            state = to_numpy(shell.get_verts_pos())
+            finite = bool(np.all(np.isfinite(state)))
+            if not finite:
+                raise RuntimeError("non-finite FEM vertex state")
+        except Exception as exc:
+            step_errors.append({"step": k, "source_time_s": source_time,
+                                "error": f"{type(exc).__name__}: {exc}"})
+            raise
+        rows.append({
+            "step": k + 1,
+            "source_time_s": source_time,
+            "simulation_time_s": (k + 1) * solver_dt,
+            "phase": ("extend_reference" if source_time < args.duration_s * 0.68
+                      else ("photo_reference" if source_time < args.duration_s * 0.82
+                            else "retract_reference")),
+            "p_gauge_Pa": pressure,
+            "p_absolute_Pa": pressure + AMBIENT_PA,
+            "mdot_kg_s": mdot,
+            "genesis_vertex_state_finite": finite,
+            "fold_constraints_accepted": False,
+            "constraint_status": "DEGRADED_SINGLE_CYLINDER_NO_FOLD; " +
+                "set=" + str(constraint_status["set_vertex_constraints"]["accepted"]) +
+                "; update=" + str(constraint_status["update_constraint_targets"]["accepted"]),
+            "genesis_fold_locus_x_m": "",
+            "contact_count": "",
+        })
+        if not args.no_render and k + 1 in (max(1, int(args.steps * 0.68)),
+                                             max(1, int(args.steps * 0.82)),
+                                             args.steps):
+            tag = ("photo" if k + 1 == max(1, int(args.steps * 0.68))
+                   else ("retract" if k + 1 == max(1, int(args.steps * 0.82))
+                         else "final"))
+            frames.append(_render_batch_first(
+                gs, scene, OUT_DIR / f"keyframe_{k+1:04d}_{tag}.png"
+            ))
+
+    csv_path = OUT_DIR / "r71_cloth_process.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rows)
+
+    set_ok = constraint_status["set_vertex_constraints"]["accepted"]
+    update_ok = constraint_status["update_constraint_targets"]["accepted"]
+    report = {
+        "title": "R71 Genesis FEM.Cloth IPC single-cylinder fallback",
+        "status": "SINGLE_CYLINDER_FEM_CLOTH_IPC_STEPS_COMPLETED",
+        "genesis_version": getattr(gs, "__version__", "unknown"),
+        "requested_steps": args.steps,
+        "completed_steps": len(rows),
+        "solver_step_s": solver_dt,
+        "material": {
+            "mode": material_label, "E_Pa": young, "nu": nu,
+            "rho_kg_m3": film["density_kg_m3"], "thickness_m": thickness,
+            "C10_D1_directly_used": False,
+        },
+        "geometry": {
+            "type": "single open-ended cylindrical thin shell; no U-turn return sleeve",
+            "vertices": int(len(vertices)), "triangles": int(len(faces)),
+            "tube_radius_m": radius, "film_thickness_m": thickness,
+            "tail_anchor_vertex_count": int(len(tail_ids)),
+            "blade_walls": wall_report,
+            "self_contact_degradation": (
+                "U-fold removed because previous U-fold mesh failed IPC self-distance "
+                "validation (reported 7.92e-05 m separation < 2.4e-04 m thickness)."
+            ),
+        },
+        "gas_history": {
+            "csv": str(args.gas_csv), "rows": int(len(gas["time_s"])),
+            "source_span_s": [float(gas["time_s"][0]), float(gas["time_s"][-1])],
+            "time_compression_factor": time_compression,
+            "simulation_duration_s": len(rows) * solver_dt,
+            "pressure_used_as_load": False,
+            "pressure_history_role": "sampled and logged only; no pressure-to-fold actuation in fallback",
+        },
+        "phases": {
+            "extend": "reference phase only; no shell growth",
+            "photo": "reference phase only; keyframe render attempted if enabled",
+            "retract": "reference phase only; no motor or geometry retraction",
+        },
+        "genesis_calculated": [
+            "scene.build() completed",
+            "FEM.Cloth vertex state after each scene.step()",
+            "finite-value checks",
+            "IPC coupling/contact solver executed for the built scene",
+        ],
+        "assumed_or_mapped": [
+            "E field is a numerical proxy and not a C10/D1 material equivalence",
+            "gas history is sampled on the source clock but is not applied as pressure traction",
+            "four cavity walls use station-18m dimensions",
+        ],
+        "not_claimable": [
+            "U-shaped fold or eversion", "pressure-driven growth",
+            "mass-conserving membrane feed", "contact count",
+            "motor-driven retraction", "full blade physical validation",
+        ],
+        "degradation": {
+            "fold": "disabled; single cylindrical shell fallback",
+            "self_contact": "folded shell removed to avoid IPC self-distance sanity failure",
+            "rigid_rigid_contact": "disabled; all four blade walls are fixed",
+            "rigid_ground_contact": "disabled; no ground body is required",
+            "pressure": "no pressure traction applied",
+            "phases": "extend/photo/retract are labels only in this fallback",
+        },
+        "constraint_api": {
+            "fold_constraints_accepted": False,
+            "anchor_constraints_accepted": bool(set_ok and update_ok),
+            "constraint_status": constraint_status,
+        },
+        "keyframes": frames,
+        "step_errors": step_errors,
+        "outputs": {
+            "shell_obj": str(shell_path),
+            "process_csv": str(csv_path),
+            "report_json": str(OUT_DIR / "r71_cloth_report.json"),
+        },
+        "warnings": [
+            "Successful completion proves only the single-shell FEM.Cloth+IPC fallback ran.",
+            "No U-fold, pressure-driven eversion, physical extension, photo targeting or retraction is implemented.",
+            "OD=50 mm and natural ID=48.5 mm imply 0.75 mm radial thickness, conflicting with 0.12 mm film.",
+        ],
+    }
+    (OUT_DIR / "r71_cloth_report.json").write_text(
+        json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    print(json.dumps({
+        "status": report["status"],
+        "completed_steps": len(rows),
+        "constraint_api": report["constraint_api"],
+        "keyframes": frames,
+        "report_json": str(OUT_DIR / "r71_cloth_report.json"),
+    }, indent=2, ensure_ascii=False))
     return 0
 
 
