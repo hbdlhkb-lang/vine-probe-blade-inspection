@@ -82,8 +82,7 @@ analysis; this C3 pass does not rebuild the model in Abaqus/Standard.
 - *PHYSICAL CONSTANTS uses ABSOLUTE ZERO=-273.15 because Abaqus input temperatures are
   Celsius in this deck. 20.0 degC corresponds to 293.15 K. OpenModelica data and exporter
   remain in Kelvin; the patcher performs K→degC for Abaqus temperature input.
-- Ambient absolute pressure 0.101325 MPa; initial fluid pressure is 0.0 gauge. The run must
-  demonstrate PCAV starts at 0.101325 MPa absolute and rises.
+- Ambient absolute pressure 0.101325 MPa; initial fluid pressure is 0.0 gauge. Abaqus PCAV is gauge pressure: raw PCAV must start at 0.0 MPa gauge and rise; total absolute pressure = 0.101325 MPa ambient + PCAV, so absolute pressure starts at 0.101325 MPa and rises.
 - One actuation only: one *FLUID INFLATOR mass-flow path. No competing *FLUID PRESSURE,
   *FLUID FLUX or DOF-8 pressure boundary.
 - Official ideal-gas syntax is *FLUID BEHAVIOR, NAME=R71_IDEAL_AIR plus *MOLECULAR WEIGHT.
@@ -176,8 +175,7 @@ patch_r70_deck.py --elastic-contrast --nu 0.45 and inspected before submission.
    *FLUID FLUX. Inspect all generated INP files.
 4. Gas thermodynamics: confirm R=8314, MW=2.897e-5 tonne/mol, ABSOLUTE ZERO=-273.15 and
    20.0 degC input (equivalent to 293.15 K). Confirm no mixed Kelvin/Celsius input.
-5. History: CVOL>0 throughout; CMASS monotonically increases; PCAV starts at 0.101325 MPa
-   absolute and rises. Extractor hard-fails if any of these conditions is not met.
+5. History: CVOL>0 throughout; CMASS monotonically increases; PCAV starts at 0.0 MPa gauge and rises; derived total absolute pressure starts at 0.101325 MPa. Extractor hard-fails if any of these conditions is not met.
 6. Dynamics: ALLKE/ALLIE<5% and ALLAE/ALLIE<5% (prefer both <2%) for each duration. Missing
    energy history is FAIL. Check .sta/.msg for mass-scaling added mass <1–2%; do not confuse
    CMASS gas mass with mass-scaling added mass.
