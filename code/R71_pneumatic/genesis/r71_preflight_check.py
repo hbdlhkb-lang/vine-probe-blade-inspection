@@ -31,7 +31,7 @@ def main():
       "GPU tensor detach cpu numpy conversion":"value.detach()" in src and "value.cpu()" in src and "value.numpy()" in src,
       "single-environment positions not indexed [0]":"get_particles_pos()[0]" not in src,
       "output directory declared and created":"OUT_DIR.mkdir" in src and 'out" / "genesis_preflight' in src,
-      "progress schema includes all required columns":all(k in src for k in ("x_front_mm","front_monotonic","eversion_proxy_front_mm","tip_x_mm","min_y_mm","max_y_mm","contact_proxy")),
+      "progress schema includes all required columns":all(k in src for k in ("x_front_mm","front_monotonic","eversion_proxy_front_mm","tip_x_mm","min_y_mm","max_y_mm","contact_proxy")),\n      "Y bounds and wall proximity are computed from mapped shell vertices":"np.min(mapped[:,1])" in src and "np.max(mapped[:,1])" in src and "near_lower|near_web" in src,\n      "OD/R and wall-thickness inconsistencies are surfaced":"geometry_consistency_warning" in src and "Do not silently reconcile" in src,\n      "unimplemented annular fallback fails closed":"Annular MPM fallback is reserved but not implemented" in src,
       "station geometry and gravity preserved":"lower_skin_Y_mm" in src and '"web_Z_mm"' in src and "gravity_m_s2" in src and "-9.81" in src,
       "runtime caps steps and particles":"MAX_STEPS = 3000" in src and "MAX_PARTICLES = 200000" in src,
       "Abaqus non-equivalence and claims explicit":'"genesis_non_equivalent_to_abaqus"' in src and '"allowed_use"' in src and '"prohibited_claims"' in src and '"abaqus_corrections"' in src,
