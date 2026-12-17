@@ -1,0 +1,110 @@
+{
+  "meta": {
+    "version": "V1-\u7167\u6284\u53e3\u5f84",
+    "note": "V1\u7167\u6284\uff1a\u5b98\u65b9LDPE\u5851\u6599\u5e73\u6298\u819c\u3001\u00d850\u540d\u4e49\u3001\u5c16\u7aef\u4e0d\u6302\u8f7d\u76f8\u673a\uff1b\u73af\u5883=\u53f6\u7247\u5185\u8154\u8d34\u58c1\u6ed1\u884c\u3002\u533a\u522b\u4e8ev0.2-glm(V2\u6362TPU\u5c3c\u9f99)\u3002",
+    "extracted_from": [
+      "\u53c2\u6570\u57fa\u7ebf\u8868_\u5355\u4e00\u771f\u76f8\u6e90.md v0.1\u79cd\u5b50 + \u4e8c\u00b7\u88655 D2(LDPE\u4ec5\u5bf9\u6bd4\u7ec4)",
+      "R44_Gemini_\u56de\u6267.md\uff08LDPE\u5c48\u670d10MPa/LLDPE E250MPa\uff09",
+      "\u7b2c\u4e8c\u8f6e\u590d\u6821_\u56de\u6267\u6c47\u603b\u4e0e\u88c1\u51b3\u9879.md\uff08LDPE\u6a21\u91cf166-175MPa, Shahid 2024 DOI 10.1520/MPC20230079\uff09",
+      "R49_\u819c\u6750\u66ff\u6362.md\uff08LDPE\u9762\u5bc6\u5ea693g/m\u00b2/\u539a0.10mm\uff09",
+      "02_\u53c2\u6570\u771f\u76f8\u6e90/01_\u73af\u5883\u53c2\u6570_Gurit98m\u53f6\u7247.md\uff08\u8d34\u58c1/\u9525\u5ea6\uff09",
+      "01_\u5b9a\u4f4d\u4e0e\u7ea2\u7ebf/00_\u9879\u76ee\u5b9a\u4f4d\u4e0e\u603b\u6d41\u7a0b.md \u7b2c\u4e03\u8282 N5\u8d34\u58c1\u4e3b\u7ebf + C8\u4ef0\u89d25-10\u00b0"
+    ],
+    "date": "2026-12-16"
+  },
+  "film": {
+    "material": "LDPE 4mil \u5e73\u6298\u819c\uff08\u5b98\u65b9V1\u7167\u6284\u5851\u6599\u819c\uff09",
+    "thickness_mm": 0.1,
+    "density_g_cm3": 0.925,
+    "areal_density_g_m2": 93.0,
+    "E_MPa": 170.0,
+    "E_range_MPa": [
+      166.0,
+      175.0
+    ],
+    "nu": 0.49,
+    "sigma_y_MPa": 10.0,
+    "E_source": "Shahid et al. 2024, DOI 10.1520/MPC20230079: LDPE 166-175MPa, nu 0.49-0.50",
+    "sigma_y_source": "R44 Gemini FabDigit LDPE \u5c48\u670d10MPa\uff08DOW310E 11MPa/LDPE722 8.27MPa\uff09",
+    "status": "\u6587\u732e\u5b9e\u8bc1\uff1b\u540c\u6279\u6b21\u819c\u539a\u4e0e\u62c9\u4f38\u66f2\u7ebf\u5f85\u53f0\u67b6\u56de\u586b"
+  },
+  "geometry": {
+    "D_nominal_mm": 50.0,
+    "D_natural_mm": 48.5,
+    "R_mm": 24.25,
+    "L_target_m": 1.0,
+    "fold_segment_mm": 100.0,
+    "fold_radius_mm": 5.0,
+    "inner_tail_short_mm": 30.0,
+    "note": "\u00d850\u540d\u4e49\u3001\u81ea\u7136\u6210\u5706\u00d848.5\uff1bV1 FE\u7b97\u77ed\u6bb5100mm\uff0cV1.1\u89e3\u6790\u8986\u76d61m\u3001FE\u4ecd\u77ed\u6bb5\u4f50\u8bc1"
+  },
+  "chamber": {
+    "box_width_m": 0.6,
+    "box_height_root_m": 4.56,
+    "box_height_88m_m": 0.27,
+    "taper_max_deg": 8.1,
+    "wall_contact_model": "\u91cd\u529b\u4f7f\u6c14\u56ca\u843d\u5728\u5185\u8154\u4e0b\u8499\u76ae\u9762\uff1b\u4e0d\u5efa\u5de6\u53f3\u5bbd\u5ea6\u7ea6\u675f(\u8154\u5bbd0.60m\u8fdc\u5927\u4e8e\u00d848.5\uff0c\u8d34\u4e0d\u5230\u4fa7\u58c1)",
+    "source": "02_\u53c2\u6570\u771f\u76f8\u6e90/01_\u73af\u5883\u53c2\u6570_Gurit98m\u53f6\u7247.md \u7b2c\u4e8c\u8282",
+    "note": "Parker 2026-12-16 \u6f84\u6e05\uff1a\u8d34\u58c1=\u91cd\u529b\u8d34\u4e0b\u8499\u76ae\uff0c\u53ea\u8003\u8651\u9525\u89d2/\u4ef0\u89d2\uff0c\u4e0d\u8003\u8651\u5de6\u53f3\u5bbd\u5ea6\u9650\u5236"
+  },
+  "constitutive": {
+    "type": "elastic-perfectly-plastic",
+    "sigma_y_MPa": 10.0,
+    "note": "V1.1 FE \u7528\u7406\u60f3\u5f39\u5851\u6027(\u03c3y=10MPa,R44)\uff1b\u5b98\u65b9\u8d77\u7ffb\u538b\u5b9e\u6d4b\u533a\u95f4\u5df2\u542b\u6750\u6599\u975e\u7ebf\u6027\uff0c\u89e3\u6790\u4e0d\u91cd\u590d\u53e0\u52a0\u5851\u6027\u9879\uff1b\u8936\u76b1\u6ede\u56de\u65e0\u53c2\u6570\uff0c\u5f85\u5b9e\u6d4b"
+  },
+  "solver": {
+    "mesh_mm": 2.0,
+    "delta_threshold_mm": 1.5,
+    "T_load_s": 1.0,
+    "gravity_axis_component": true,
+    "gravity_note": "FE\u56db\u5206\u4e4b\u4e00\u5bf9\u79f0\u53ea\u80fd\u52a0\u6cbfx\u8f74\u7684\u91cd\u529b\u5206\u91cf(g\u00b7sin\u4ef0\u89d2,\u4e0a\u4ef0\u963b\u788d)\uff1b\u5f84\u5411\u8d34\u58c1\u91cd\u529b(g\u00b7cos)\u7834\u574f\u5bf9\u79f0\uff0c\u7531\u89e3\u6790\u529b\u5e73\u8861\u627f\u62c5",
+    "full360_revolve_deg": 360.0,
+    "full360_mesh_mm": 3.0,
+    "full360_T_load_s": 0.8,
+    "wall_mesh_mm": 20.0,
+    "wall_E_MPa": 100000.0,
+    "wall_thickness_mm": 5.0,
+    "wall_gap_mm": 0.3,
+    "mu_wall_contact": 0.3,
+    "full360_note": "\u5168\u5706\u53ef\u89c6\u5316\u6a21\u578b\uff1a360\u00b0revolve\u3001\u53f6\u7247\u4e0b\u8499\u76ae\u58c1\u9762(\u53ef\u53d8\u5f62\u58f3\u5168\u8282\u70b9\u56fa\u652f\u8fd1\u4f3c\u521a\u6027)\u3001\u91cd\u529b-Y\u8d34\u58c1+-X\u4ef0\u89d2\u3001\u7ba1-\u58c1\u9762\u6469\u64e6\u03bc0.30\u3001\u81ea\u63a5\u89e6\u65e0\u6469\u64e6\u3002\u53c2\u6570\u7a0b\u5e8f\u5316\u8bfb\u53d6\u3002"
+  },
+  "environment": {
+    "g_m_s2": 9.81,
+    "tilt_deg": 7.5,
+    "tilt_range_deg": [
+      5.0,
+      10.0
+    ],
+    "tilt_source": "\u53c2\u6570\u8868 C8 \u4ef0\u89d25-10\u00b0\uff08Gemini R37\uff09",
+    "mode": "\u8d34\u58c1\u6ed1\u884c\uff08N5\u4e3b\u7ebf\uff09\uff1b\u60ac\u7a7a\u4ec5\u5bf9\u6bd4\u975e\u5de5\u4f5c\u59ff\u6001",
+    "mu_wall": [
+      0.2,
+      0.4
+    ],
+    "mu_capstan": 0.31,
+    "mu_film_film": 0.2,
+    "mu_source": "\u53c2\u6570\u8868 D4\u540d\u4e49[0.20,0.40]\uff1bR32 capstan 0.31-0.34\uff1bASTM D1894 LDPE\u819c-\u819c 0.20-0.24",
+    "wall_contact_note": "\u8d34\u58c1\u65f6\u5916\u7ffb\u819c\u4e0e\u5185\u58c1\u4e3a\u94fa\u653e\u63a5\u89e6\u3001\u65e0\u5b8f\u89c2\u6ed1\u52a8\uff1b\u6ed1\u52a8\u6469\u64e6\u6765\u81ea\u7aef\u5e3d/\u968f\u52a8\u7ebf\u675f\u5bf9\u5185\u58c1\uff08D5\u53e3\u5f84\uff09\u3002\u6545\u8d34\u58c1\u5bf9\u8d77\u7ffb\u538b\u7684\u9644\u52a0\u963b\u529b\u5f88\u5c0f\u3002"
+  },
+  "pressure": {
+    "p_e_psi_official": [
+      1.0,
+      1.5
+    ],
+    "p_e_kPa_official": [
+      6.895,
+      10.342
+    ],
+    "Py_v01_kPa": 1.034,
+    "p_set_kPa": 13.79,
+    "p_work_kPa": [
+      10.0,
+      15.0
+    ],
+    "p_e_source": "\u5b98\u65b9vinerobots\u5957\u4ef6\u8d77\u7ffb\u538b1-1.5psi\uff08Stanford-UCSB\u8c31\u7cfb\uff09\uff1bv0.1\u79cd\u5b50Py=1034Pa(R30\u53cd\u6f140.15psi)"
+  },
+  "tip": {
+    "mounted": false,
+    "note": "V1\u7167\u6284\u65e0\u76f8\u673a\uff1b\u5c16\u7aef\u4ec5\u819c\u6298\u8fb9\u3001\u65e0\u6302\u8f7d\u8d28\u91cf"
+  }
+}
