@@ -1,0 +1,10 @@
+// R71 first-order mobility sensitivity only; not a measured constitutive law.
+// Run from this directory with: omc simulate_R71_mobility_sensitivity.mos
+loadModel(Modelica);
+loadFile("R71GasCircuit.mo");
+simulate(R71GasCircuit,startTime=0,stopTime=20.7,numberOfIntervals=2070,outputFormat="csv",fileNamePrefix="R71GasCircuit_mob0p5",simflags="-override=growthMobilityScale=0.5");
+getErrorString();
+simulate(R71GasCircuit,startTime=0,stopTime=20.7,numberOfIntervals=2070,outputFormat="csv",fileNamePrefix="R71GasCircuit_mob1p0",simflags="-override=growthMobilityScale=1.0");
+getErrorString();
+simulate(R71GasCircuit,startTime=0,stopTime=20.7,numberOfIntervals=2070,outputFormat="csv",fileNamePrefix="R71GasCircuit_mob2p0",simflags="-override=growthMobilityScale=2.0");
+getErrorString();
