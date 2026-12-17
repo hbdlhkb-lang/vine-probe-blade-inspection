@@ -247,8 +247,8 @@ def make_report(params,args,history,front_rows):
         "v_flow":"q/A; q=mdot*R_air*Tgas/p_absolute","v_growth":"min(v_raw,v_flow)",
         "integration":"trapezoidal time integration over compressed source-history samples","np_clip_used":False},
       "allowed_use":["Check hollow shell mesh construction and FEM.Cloth API compatibility.",
-        "Inspect pressure-history-driven kinematic front trend and coordinate/contact setup.",
-        "Screen gross wall proximity and numerical runtime only if FEM entity updates are supported."],
+        "Inspect the pressure-history-driven kinematic front as a separate post-processed proxy.",
+        "Run one Genesis FEM.Cloth/IPC API smoke-test step only after the initial geometry gate passes."],
       "prohibited_claims":["Do not claim full 3D physical vine eversion or validated fold mechanics.",
         "Do not claim measured v(p), true growth speed, or measured pressure onset.",
         "Do not infer membrane stress, wrinkle size, fold radius, or thin-wall constitutive validation.",
@@ -339,9 +339,12 @@ def main():
         w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(rows)
     report["output_files"]={"progress_csv":str(csv_path),"report_json":str(report_path),"surface_obj":str(obj_path)}
     report["status"]="KINEMATIC_FRONT_READY_GENESIS_NOT_RUN"
-    # Always export the base shell for inspection, even when the geometry gate blocks Genesis.
+    # Export both geometry artifacts before Genesis; they remain available when its gate blocks.
     write_obj(obj_path,base_verts,base_faces)
-    report["output_files"]["eversion_proxy_obj"]=str(OUT_DIR/"r71_vine_everted_kinematic_proxy.obj")
+    mapped_path=OUT_DIR/"r71_vine_everted_kinematic_proxy.obj"
+    mapped_final=kinematic_eversion_map(base_verts,front_rows[-1]["x_front_m"],ro,ri,ro,proxy_ri)
+    write_obj(mapped_path,mapped_final,base_faces)
+    report["output_files"]["eversion_proxy_obj"]=str(mapped_path)
     try:
         if args.route=="annular-mpm":
             raise RuntimeError("Annular MPM fallback is reserved but not implemented; refusing to substitute a solid emitter stream.")
@@ -362,13 +365,7 @@ def main():
         started=time.perf_counter()
         scene.step()  # one API smoke-test step; not a time-resolved eversion simulation
         elapsed=time.perf_counter()-started
-        x_final=front_rows[-1]["x_front_m"]
-        mapped=kinematic_eversion_map(verts,x_final,float(params["tube"]["nominal_diameter_mm"])/2000.0,
-            float(params["tube"]["natural_diameter_mm"])/2000.0,
-            float(params["tube"]["nominal_diameter_mm"])/2000.0,
-            float(params["tube"]["nominal_diameter_mm"])/2000.0-PROXY_WALL_MM/1000.0)
-        mapped_path=OUT_DIR/"r71_vine_everted_kinematic_proxy.obj"
-        write_obj(mapped_path,mapped,faces)
+        # The eversion OBJ was produced by the explicit Python kinematic post-process above.
         report.pop("_scene",None)
         report["fem_runtime_api"]["terminal_kinematic_mesh"]=str(mapped_path)
         report["fem_runtime_api"]["genesis_steps_completed"]=1
