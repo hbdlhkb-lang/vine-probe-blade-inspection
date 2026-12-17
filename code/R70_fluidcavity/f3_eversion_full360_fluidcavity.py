@@ -43,12 +43,12 @@ def _pressure_kpa():
 
 
 def _make_cavity_surface(a, inst, La, Li, R, Rf, mesh):
-    """Build the closed cavity boundary by locating all four revolved faces.
+    """Build the closed cavity boundary using Abaqus FaceArray sequences.
 
-    A full 360-degree revolve makes cylindrical faces wrap around the axis;
-    narrow Cartesian bounding boxes therefore cannot select them reliably.
-    Representative points are placed away from the revolve seam. Any missing,
-    ambiguous, or duplicated face is a fatal error: never create an open cavity.
+    Full-360-degree revolved faces are located with representative points away
+    from the revolve seam. Keep each findAt result sequence intact when passing
+    it to Assembly.Surface; some Abaqus kernels reject a tuple containing a
+    single extracted Face object.
     """
     theta = 0.731
     c, s = math.cos(theta), math.sin(theta)
@@ -64,32 +64,42 @@ def _make_cavity_surface(a, inst, La, Li, R, Rf, mesh):
         ("CavityRootSeal",
          (0.0, R * 0.5 * c, R * 0.5 * s)),
     )
-    selected = {}
+    face_sequences = []
+    selected_indices = set()
+    all_faces = []
+
     for surface_name, point in specs:
         try:
-            found = inst.faces.findAt((point,))
+            fc = inst.faces.findAt((point,))
         except Exception as e:
             raise RuntimeError("%s findAt failed at %s: %s" %
                                (surface_name, point, e))
-        if found is None or len(found) != 1:
-            count = 0 if found is None else len(found)
+        if fc is None or len(fc) != 1:
+            count = 0 if fc is None else len(fc)
             raise RuntimeError("%s expected exactly one face, found %d at %s" %
                                (surface_name, count, point))
-        face = found[0]
-        face_index = face.index
-        if face_index in selected:
+
+        face_index = fc[0].index
+        if face_index in selected_indices:
             raise RuntimeError("%s resolved to duplicate face index %s; "
                                "closed cavity boundary is incomplete" %
                                (surface_name, face_index))
-        selected[face_index] = face
-        a.Surface(name=surface_name, side1Faces=(face,))
+        selected_indices.add(face_index)
+        face_sequences.append(fc)
+        all_faces.extend(list(fc))
 
-    if len(selected) != 4:
+        # Pass the findAt FaceArray/sequence itself, not (fc[0],).
+        try:
+            a.Surface(name=surface_name, side1Faces=fc)
+        except Exception as e:
+            raise RuntimeError("Cannot create %s from findAt face sequence: %s" %
+                               (surface_name, e))
+
+    if len(face_sequences) != 4 or len(selected_indices) != 4 or len(all_faces) != 4:
         raise RuntimeError("Closed cavity requires four distinct faces; got %d" %
-                           len(selected))
+                           len(selected_indices))
     try:
-        a.Surface(name="ClosedFluidCavity",
-                  side1Faces=tuple(selected.values()))
+        a.Surface(name="ClosedFluidCavity", side1Faces=tuple(all_faces))
     except Exception as e:
         raise RuntimeError("Cannot construct four-face closed cavity surface: %s" % e)
     return a.surfaces["ClosedFluidCavity"]
