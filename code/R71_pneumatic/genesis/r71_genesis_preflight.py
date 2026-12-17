@@ -337,4 +337,21 @@ def main() -> int:
     return 0 if screening_complete else 2
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        # Preserve a machine-readable failure state when Genesis/API/runtime aborts.
+        if (OUT_DIR / "r71_preflight_report.json").is_file():
+            try:
+                failed_report = json.loads((OUT_DIR / "r71_preflight_report.json").read_text(encoding="utf-8"))
+                failed_report.update({
+                    "status": "SCREENING_ABORTED",
+                    "physical_verdict": "NOT_ASSESSED",
+                    "fatal_error": f"{type(exc).__name__}: {exc}",
+                })
+                (OUT_DIR / "r71_preflight_report.json").write_text(
+                    json.dumps(failed_report, indent=2, ensure_ascii=False), encoding="utf-8"
+                )
+            except Exception:
+                pass
+        raise
