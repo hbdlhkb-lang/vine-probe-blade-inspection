@@ -20,7 +20,7 @@ def build(station,L,h,R,gap,out):
    for i in range(len(rows[0])-1):
     elems.append((eid,rows[j][i],rows[j][i+1],rows[j+1][i+1],rows[j+1][i])); es.append(eid); eid+=1
   elsets.append((name+"_E",es)); nsets.append((name+"_N",[v for rr in rows for v in rr]))
-  rp=nid; nodes.append((rp,L/2,0,0)); nid+=1; rps.append((name+"_RP",rp))
+  pts=[xyz for row in grid for xyz in row]\n  rp=nid; nodes.append((rp,sum(q[0] for q in pts)/len(pts),sum(q[1] for q in pts)/len(pts),sum(q[2] for q in pts)/len(pts))); nid+=1; rps.append((name+"_RP",rp))
  wall("R71_BOTTOM", [[(x,y,zl) for x in xs] for y in ys])
  wall("R71_TOP", [[(x,y,zh) for x in xs] for y in ys])
  wall("R71_LEFT_WEB", [[(x,-yw,z) for x in xs] for z in zs])
