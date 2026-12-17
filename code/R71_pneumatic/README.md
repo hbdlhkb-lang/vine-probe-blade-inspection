@@ -9,7 +9,7 @@ components, standard parts and 3D-printed fixtures; no custom parts.
 
 | Task | Files / implementation | Source and limitation |
 |---|---|---|
-| T1 gas | abaqus/patch_r70_deck.py converts the R70 cavity to ideal-gas cavity plus Explicit *FLUID INFLATOR with temperature/mass-flow table. Absolute ambient pressure 0.101325 MPa; CHECK NORMALS=YES. | Official SIMULIA cavity/inflator workflow. *FLUID FLUX is unsupported in Explicit, so inflator mass flow is used. No DOF8 pressure BC is paired with it. |
+| T1 gas | abaqus/r71_gas_inflator_template.inp documents the official keyword block; abaqus/patch_r70_deck.py converts the R70 cavity to ideal-gas cavity plus Explicit *FLUID INFLATOR with temperature/mass-flow table. Absolute ambient pressure 0.101325 MPa; CHECK NORMALS=YES. | Official SIMULIA cavity/inflator workflow. *FLUID FLUX is unsupported in Explicit, so inflator mass flow is used. No DOF8 pressure BC is paired with it. |
 | T2 cavity | generate_real_cavity_walls.py generates four rigid S4R shell walls for 18m and 50m rectangular slices; tube S4R explicitly requests ENHANCED hourglass control. | Gurit dimensions from dispatch. Local axes X=axial, Y=width, Z=height; lower skin shifted to z=-(R+0.30) so the R70 tube is tangent. Verify transform against station CAD. |
 | T3 friction | five decks μ=0/0.20/0.30/0.40/0.80; both wall-film and film-film interactions are assigned each scan value. | Constant Coulomb approximation only; static/dynamic not distinguished; values need bench measurement. |
 | T4 film | Neo-Hookean C10=50.3 MPa, D10=0, t=0.12 mm; no yield/plasticity. Elastic contrast E=208 MPa, ν=0.35 available through patcher option. | Pasquier et al., RA-L 2023, arXiv:2306.04048 Table I. ν=0.45 elastic sensitivity can be generated with --elastic-contrast --nu 0.45; not yet run. |
@@ -46,12 +46,12 @@ max(ALLAE/ALLIE)<5% (preferably both <1–2%); mass-scaling added mass must rema
    Inspect each generated deck, then run:
    abaqus job=R71_18m_mu0.20 input=R71_18m_mu0.20.inp cpus=4 interactive
    Repeat five μ values, both stations and both mesh densities.
-   abaqus python extract_r71_odb.py R71_18m_mu0.20.odb
+   abaqus python extract_r71_odb.py R71_18m_mu0.20.odb\n   cd ..\n   python plot_r71_results.py --gas openmodelica/R71_gas_boundary.csv --fields abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_fields.csv --post abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_post.json
 
 ## Outputs
 
 R71_gas_boundary.csv; R71_18m_mu*.inp / R71_50m_mu*.inp; r71_walls_18m.inc /
-r71_walls_50m.inc; *_R71_post.json and *_R71_fields.csv.
+r71_walls_50m.inc; *_R71_post.json and *_R71_fields.csv; plot_r71_results.py PNG plots.
 
 ## Sources
 
