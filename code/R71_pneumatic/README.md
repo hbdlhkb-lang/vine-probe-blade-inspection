@@ -38,19 +38,23 @@ max(ALLAE/ALLIE)<5% (preferably both <1–2%); mass-scaling added mass must rema
    python export_gas_boundary.py R71GasCircuit_res.csv R71_gas_boundary.csv
 
 2. Abaqus deck generation:
-   cd code/R71_pneumatic/abaqus
+   cd ../abaqus
    abaqus cae noGUI=build_r71_from_r70.py -- --station 18m --mesh 2
    Repeat with station 50m and mesh 4. This exports and patches decks; it does not submit jobs.
 
-3. Elastic sensitivity (separate deck family): rerun patch_r70_deck.py on the exported base INP with --elastic-contrast --nu 0.45.
+3. Primary friction scan:
    cd work_18m_m2.0
-   Inspect each generated deck, then run:
+   Inspect generated INP, then run:
    abaqus job=R71_18m_mu0.20 input=R71_18m_mu0.20.inp cpus=4 interactive
    Repeat five μ values, both stations and both mesh densities in their respective work folders.
    abaqus python ../extract_r71_odb.py R71_18m_mu0.20.odb
    cd ../..
    python plot_r71_results.py --gas openmodelica/R71_gas_boundary.csv --fields abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_fields.csv --post abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_post.json
-   python plot_r71_results.py --gas openmodelica/R71_gas_boundary.csv --fields abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_fields.csv --post abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_post.json
+
+4. Elastic sensitivity:
+   From work_18m_m2.0, generate the E=208 MPa, nu=0.45 comparison family:
+   python ../patch_r70_deck.py --inp F3Full360Fluid.inp --gas-csv ../../openmodelica/R71_gas_boundary.csv --station 18m --elastic-contrast --nu 0.45
+   This creates five friction decks; inspect them before running.
 
 ## Outputs
 
