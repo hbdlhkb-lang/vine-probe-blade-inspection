@@ -565,5 +565,272 @@ def main() -> int:
     )
 
 
+
+
+def _u_fold_mesh(front_m: float, radius_m: float, n_leg: int = 36,
+                 n_bend: int = 18, n_theta: int = 16):
+    """Swept hollow tube midsurface with an explicit semicircular U-turn."""
+    front = max(float(front_m), 1e-5)
+    xo = np.linspace(0.0, front, n_leg, endpoint=False)
+    outer = np.column_stack((xo, np.zeros_like(xo)))
+    a = np.linspace(-math.pi / 2.0, math.pi / 2.0, n_bend + 1)
+    bend = np.column_stack((front + radius_m * np.cos(a),
+                            radius_m + radius_m * np.sin(a)))
+    xi = np.linspace(front, 0.0, n_leg + 1)[1:]
+    inner = np.column_stack((xi, np.full_like(xi, 2.0 * radius_m)))
+    path = np.vstack((outer, bend, inner))
+    verts = []
+    for i, (x, y) in enumerate(path):
+        tangent = path[min(i + 1, len(path)-1)] - path[max(i-1, 0)]
+        tangent /= max(float(np.linalg.norm(tangent)), 1e-12)
+        normal = np.array([-tangent[1], tangent[0]])
+        for j in range(n_theta):
+            q = 2.0 * math.pi * j / n_theta
+            verts.append([x + radius_m * math.cos(q) * normal[0],
+                          y + radius_m * math.cos(q) * normal[1],
+                          radius_m * math.sin(q)])
+    faces = []
+    for i in range(len(path)-1):
+        for j in range(n_theta):
+            p = i*n_theta+j
+            q = i*n_theta+(j+1)%n_theta
+            r = (i+1)*n_theta+(j+1)%n_theta
+            t = (i+1)*n_theta+j
+            faces.extend(((p,q,r),(p,r,t)))
+    fold_ids = np.arange(n_leg*n_theta, (n_leg+n_bend+1)*n_theta, dtype=np.int32)
+    return np.asarray(verts, np.float32), np.asarray(faces, np.int32), fold_ids
+
+
+def _constraint_call(entity, method_name, ids, targets):
+    fn = getattr(entity, method_name, None)
+    if not callable(fn):
+        raise RuntimeError(f"FEMEntity.{method_name} is unavailable")
+    sig = inspect.signature(fn)
+    params = list(sig.parameters.values())
+    kwargs = {}
+    for p in params:
+        n = p.name.lower()
+        if any(k in n for k in ("idx", "index", "vertex", "verts")):
+            kwargs[p.name] = ids
+        elif any(k in n for k in ("target", "pos", "constraint")):
+            kwargs[p.name] = targets
+    if len(kwargs) == len(params) and kwargs:
+        fn(**kwargs)
+    elif len(params) >= 2:
+        fn(ids, targets)
+    else:
+        raise RuntimeError(f"Cannot safely map {method_name}{sig}")
+
+
+def _set_entity_positions(entity, vertices):
+    try:
+        entity.set_verts_pos(vertices)
+    except Exception:
+        import torch
+        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        entity.set_verts_pos(torch.as_tensor(vertices, dtype=torch.float32, device=device))
+
+
+def _render_batch_first(gs, scene, path):
+    result = {"saved": False, "renderer": None, "error": None}
+    try:
+        batch = gs.renderers.BatchRenderer()
+        if hasattr(batch, "build"):
+            batch.build(scene)
+        if hasattr(batch, "render"):
+            frame = batch.render(scene)
+            if isinstance(frame, (tuple, list)):
+                frame = frame[0]
+            frame = to_numpy(frame)
+            if frame.ndim == 4:
+                frame = frame[0]
+            if frame.ndim == 3 and frame.shape[-1] >= 3:
+                from PIL import Image
+                if frame.dtype != np.uint8:
+                    if float(np.max(frame)) <= 1.0:
+                        frame = frame * 255.0
+                    frame = np.asarray(frame, dtype=np.uint8)
+                Image.fromarray(frame[..., :3]).save(path)
+                return {"saved": True, "renderer": "BatchRenderer", "path": str(path)}
+    except Exception as exc:
+        result["error"] = f"BatchRenderer: {type(exc).__name__}: {exc}"
+    try:
+        cam = scene.add_camera(res=(960,540), pos=(0.42,0.18,0.45),
+                               lookat=(0.35,0.03,0.0), fov=55)
+        frame = cam.render()
+        frame = frame[0] if isinstance(frame, tuple) else frame
+        frame = to_numpy(frame)
+        if frame.ndim == 3 and frame.shape[-1] >= 3:
+            from PIL import Image
+            if frame.dtype != np.uint8:
+                if float(np.max(frame)) <= 1.0:
+                    frame = frame * 255.0
+                frame = np.asarray(frame, dtype=np.uint8)
+            Image.fromarray(frame[..., :3]).save(path)
+            return {"saved": True, "renderer": "SceneCamera fallback", "path": str(path),
+                    "batch_error": result["error"]}
+    except Exception as exc:
+        result["error"] = (result["error"] or "") + f"; camera: {type(exc).__name__}: {exc}"
+    return result
+
+
+def main_u_fold() -> int:
+    """Three-phase extend/photo/retract hybrid replay; fold motion is prescribed."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gas-csv", type=Path, default=DEFAULT_GAS_CSV)
+    parser.add_argument("--duration-s", type=float, default=20.7)
+    parser.add_argument("--steps", type=int, default=207)
+    parser.add_argument("--time-compression", type=float, default=1.0)
+    parser.add_argument("--front-start-mm", type=float, default=80.0)
+    parser.add_argument("--front-end-mm", type=float, default=900.0)
+    parser.add_argument("--tau-s", type=float, default=0.25)
+    parser.add_argument("--material-mode", choices=("r71-e-proxy","e-contrast"), default="r71-e-proxy")
+    parser.add_argument("--no-render", action="store_true")
+    args = parser.parse_args()
+    if args.steps < 2 or args.duration_s <= 0 or args.time_compression <= 0:
+        parser.error("steps >= 2, duration > 0 and time-compression > 0 required")
+    if args.duration_s > SOURCE_HISTORY_S:
+        parser.error("duration cannot exceed 20.7 s source history")
+    params = read_params()
+    gas = read_gas_history(args.gas_csv)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    tube, film = params["tube"], params["film"]
+    radius = float(tube["R_mm"]) / 1000.0
+    thickness = float(tube["film_thickness_mm"]) / 1000.0
+    mu = 0.20
+    nu = float(film["nu_contrast"])
+    if args.material_mode == "e-contrast":
+        young = float(film["E_contrast_MPa"]) * 1e6
+        material_label = "E_contrast=208MPa_separate_comparison"
+    else:
+        # Explicit rough mapping for a runnable Cloth material; not C10 equivalence.
+        young = 2.0 * float(film["C10_MPa"]) * 1e6 * (1.0 + nu)
+        material_label = "assumed_E_from_C10_not_equivalent"
+    import genesis as gs
+    gs.init(backend=gs.gpu, precision="32", logging_level="warning")
+    front0, front1 = args.front_start_mm/1000.0, args.front_end_mm/1000.0
+    vertices, faces, fold_ids = _u_fold_mesh(front0, radius)
+    shell_path = OUT_DIR / "r71_u_fold_thin_shell.obj"
+    write_obj(shell_path, vertices, faces)
+    scene = gs.Scene(
+        sim_options=gs.options.SimOptions(dt=2.0e-4, substeps=1, gravity=(0.0,-9.81,0.0)),
+        fem_options=gs.options.FEMOptions(),
+        coupler_options=gs.options.IPCCouplerOptions(
+            contact_enable=True, contact_friction_enable=True, two_way_coupling=True),
+        show_viewer=False)
+    material = gs.materials.FEM.Cloth(E=young, nu=nu,
+        rho=float(film["density_kg_m3"]), thickness=thickness,
+        friction_mu=mu, model="stable_neohookean")
+    shell = scene.add_entity(morph=gs.morphs.Mesh(file=str(shell_path)), material=material)
+    add_blade_walls(gs, scene, params, mu)
+    scene.build(n_envs=0)
+    initial = to_numpy(shell.get_verts_pos())
+    n_theta = 16
+    tail_ids = np.arange(n_theta, dtype=np.int32)
+    _constraint_call(shell, "set_vertex_constraints", tail_ids, initial[tail_ids])
+    fold_ready = False
+    source_dt = args.duration_s/(args.steps-1)
+    sim_dt = source_dt*args.time_compression
+    photo_i = int(0.68*(args.steps-1))
+    retract_i = int(0.82*(args.steps-1))
+    p = np.maximum(gas["p_gauge_Pa"],0.0)
+    v = np.maximum(gas["v_growth_m_s"],0.0)
+    gain = float(np.dot(p,v)/max(float(np.dot(p,p)),1e-30))
+    lag_speed = 0.0
+    front = front0
+    rows, frames = [], []
+    if not args.no_render:
+        frames.append(_render_batch_first(gs,scene,OUT_DIR/"keyframe_000_initial.png"))
+    last_constraint = "not called"
+    for k in range(args.steps):
+        st = k*source_dt
+        pressure = float(np.interp(st,gas["time_s"],gas["p_gauge_Pa"]))
+        mdot = float(np.interp(st,gas["time_s"],gas["mdot_kg_s"]))
+        equilibrium = gain*max(pressure,0.0)
+        lag_speed += source_dt/(args.tau_s+source_dt)*(equilibrium-lag_speed)
+        if k < photo_i:
+            phase = "extend"
+            front = min(front1, front + lag_speed*source_dt)
+        elif k < retract_i:
+            phase = "photo"
+        else:
+            phase = "retract"
+            front = max(front0, front - lag_speed*source_dt)
+        new_vertices, _, new_fold_ids = _u_fold_mesh(front,radius)
+        # Kinematic shell morph is explicit: the solver does not discover this fold motion.
+        _set_entity_positions(shell,new_vertices)
+        try:
+            _constraint_call(shell,"update_constraint_targets",new_fold_ids,new_vertices[new_fold_ids])
+            fold_ready = True
+            last_constraint = "update_constraint_targets accepted"
+        except Exception as exc:
+            last_constraint = f"{type(exc).__name__}: {exc}"
+            if not fold_ready:
+                try:
+                    _constraint_call(shell,"set_vertex_constraints",new_fold_ids,new_vertices[new_fold_ids])
+                    fold_ready = True
+                    last_constraint = "set_vertex_constraints accepted (initial fold constraint)"
+                except Exception as exc2:
+                    last_constraint += f"; set_vertex_constraints: {type(exc2).__name__}: {exc2}"
+        scene.step()
+        state = to_numpy(shell.get_verts_pos())
+        if not np.all(np.isfinite(state)):
+            raise RuntimeError(f"Non-finite FEM state at source time {st:.6f}s")
+        rows.append({
+            "source_time_s":st,"simulation_time_s":st*args.time_compression,
+            "phase":phase,"p_gauge_Pa":pressure,"p_absolute_Pa":pressure+AMBIENT_PA,
+            "mdot_kg_s":mdot,"pressure_fit_lag_speed_m_s":lag_speed,
+            "prescribed_fold_front_x_m":front,"genesis_solved_fold_front_x_m":"",
+            "fold_constraint_accepted":fold_ready,"constraint_status":last_constraint,
+            "vertex_state_finite":True,"contact_count":"",
+        })
+        if not args.no_render and k in (photo_i,retract_i,args.steps-1):
+            tag = "photo" if k==photo_i else ("retract" if k==retract_i else "final")
+            frames.append(_render_batch_first(gs,scene,OUT_DIR/f"keyframe_{k:04d}_{tag}.png"))
+    csv_path = OUT_DIR/"r71_cloth_process.csv"
+    with csv_path.open("w",newline="",encoding="utf-8") as stream:
+        writer=csv.DictWriter(stream,fieldnames=list(rows[0].keys()))
+        writer.writeheader(); writer.writerows(rows)
+    report = {
+        "title":"R71 Genesis FEM.Cloth IPC U-fold hybrid proxy",
+        "status":"KINEMATIC_U_FOLD_PROXY_WITH_IPC_STEPS",
+        "genesis_version":getattr(gs,"__version__","unknown"),
+        "material":{"mode":material_label,"E_Pa":young,"nu":nu,"rho_kg_m3":film["density_kg_m3"],
+                    "thickness_m":thickness,"C10_D1_directly_used":False},
+        "geometry":{"type":"swept hollow tube midsurface with U-shaped return fold",
+                    "vertices":int(len(vertices)),"triangles":int(len(faces)),
+                    "fold_band_vertices":int(len(fold_ids)),"tube_radius_m":radius,
+                    "lower_skin_y_m":-radius-0.00030,"nominal_gap_m":0.00030,
+                    "web_z_m":[float(x)/1000 for x in params["stations"]["18m"]["web_z_mm"]]},
+        "gas_history":{"csv":str(args.gas_csv),"rows":int(len(gas["time_s"])),
+            "source_span_s":[float(gas["time_s"][0]),float(gas["time_s"][-1])],
+            "time_compression_factor":args.time_compression,
+            "simulation_duration_s":args.duration_s*args.time_compression,
+            "pressure_to_speed_gain_m_per_s_Pa":gain,"first_order_lag_tau_s":args.tau_s,
+            "mapping":"least-squares fit of source v_growth against gauge pressure plus first-order lag; calibrated mapping, not validated constitutive law"},
+        "phases":{"extend_until_s":photo_i*source_dt,"photo_hold_until_s":retract_i*source_dt,
+                  "retract_to_front_start_mm":args.front_start_mm,
+                  "retract":"prescribed kinematic return; no reel/motor dynamics"},
+        "genesis_calculated":["FEM.Cloth state after scene.step","IPC/contact response to imposed shell geometry","finite vertex-state check"],
+        "assumed_or_mapped":["U-fold geometry and fold-front progression are prescribed","pressure-speed relation fitted to input CSV","effective E mapping is not equivalent to R71 C10/D1","blade wall dimensions from station 18m"],
+        "not_claimable":["pressure traction on shell faces","solver-emergent eversion","mass-conserving material feed/storage","validated topology transition","measured contact count","motor-based retraction","full blade prediction or physical validation"],
+        "degradation":{"fold":"kinematic shell morph plus FEMEntity constraints; not pressure-driven fold dynamics",
+            "pressure":"first-order pressure-to-front-speed map; no pressure load applied",
+            "contact_count":"blank; no verified extraction API",
+            "rendering":"BatchRenderer attempted first; any camera fallback/error is recorded"},
+        "constraint_api":{"fold_constraints_accepted":fold_ready,"last_status":last_constraint},
+        "keyframes":frames,
+        "outputs":{"shell_obj":str(shell_path),"process_csv":str(csv_path),
+                   "report_json":str(OUT_DIR/"r71_cloth_report.json")},
+        "warnings":["50mm OD and 48.5mm ID imply 0.75mm radial thickness, conflicting with 0.12mm film; values preserved separately.",
+                    "This is a kinematic U-fold proxy, not complete dynamic vine eversion.",
+                    "No synthetic gas CSV is created; actual OpenModelica history is required."]
+    }
+    (OUT_DIR/"r71_cloth_report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
+    print(json.dumps({"status":report["status"],"rows":len(rows),"constraint":last_constraint,
+                      "outputs":report["outputs"],"keyframes":frames},indent=2,ensure_ascii=False))
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main_u_fold())
