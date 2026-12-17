@@ -27,6 +27,7 @@ SOURCE_HISTORY_S = 20.7
 MPM_DT_S = 1.0e-5
 AMBIENT_PA = 101325.0
 RAIR = 287.05
+NOZZLE_X_M = 0.0  # Fixed physical emitter location; independent of measured front.
 
 
 def read_params(path: Path) -> dict:
@@ -77,22 +78,11 @@ def pressure_at(history: dict[str, np.ndarray], source_t: float) -> tuple[float,
 
 
 def material_density_front(positions: np.ndarray, particle_size: float) -> float:
-    """Return the leading material-density edge from observed particle occupancy."""
+    """99th-percentile particle-X front proxy; never used to position the emitter."""
     if positions.shape[0] == 0:
-        return 0.0
+        return float("nan")
     x = positions[:, 0]
-    bin_width = max(particle_size, 1.0e-3)
-    lo = math.floor(float(np.min(x)) / bin_width) * bin_width
-    hi = math.ceil(float(np.max(x)) / bin_width) * bin_width + bin_width
-    edges = np.arange(lo, hi + 0.5 * bin_width, bin_width)
-    if len(edges) < 2:
-        return float(np.max(x))
-    counts, edges = np.histogram(x, bins=edges)
-    if counts.size == 0 or int(np.max(counts)) == 0:
-        return float(np.max(x))
-    # Last axial bin above 10% of peak occupancy: observed material gradient.
-    occupied = np.where(counts >= 0.10 * float(np.max(counts)))[0]
-    return float(edges[int(occupied[-1]) + 1]) if occupied.size else float(np.max(x))
+    return float(np.quantile(x, 0.99))
 
 
 def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.ndarray],
@@ -105,6 +95,7 @@ def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.nd
     nu = float(film["nu_contrast"])
     e_small = 4.0 * c10 * (1.0 + nu)
     factor = SOURCE_HISTORY_S / args.duration_s
+    p_start_pa = float(gas["pStartGauge_Pa"])
     abaqus_recommendations = [
             {"risk": "Constitutive scale mismatch", "evidence": "R71 carries C10=50.3 MPa and separate E_contrast=208 MPa; small-strain E from C10 with nu=0.35 is about %.2f MPa." % e_small, "recommendation": "Keep Neo-Hookean C10=50.3 MPa as the primary Abaqus material; label E=208 MPa only as a separate contrast/sensitivity case, not an equivalent material."},
             {"risk": "Initial contact / clearance", "evidence": "Tube bottom=-24.25 mm; lower skin=-24.55 mm; nominal clearance=0.30 mm.", "recommendation": "In Abaqus inspect initial overclosure/contact status on every generated wall face; do not interpret Genesis particle proximity as resolving this sub-millimetre gap."},
@@ -113,10 +104,21 @@ def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.nd
             {"risk": "Walls and friction", "evidence": "Genesis uses local rigid boxes and coupling friction only; it does not reproduce Abaqus shell SNEG or full cavity walls.", "recommendation": "In Abaqus audit all four wall normals, closed cavity topology, RPs, PipeOuter-to-R71_BLADE_WALLS assignment, IP_Wall/IP_Self and the full mu sweep."},
             {"risk": "Output acceptance gates", "evidence": "Genesis outputs particle kinematics and a contact-proximity proxy only.", "recommendation": "Retain Abaqus CVOL, CMASS, PCAV, CTEMP, MINFL, ALLKE/ALLIE and ALLAE/ALLIE hard gates; missing histories remain FAIL."},
             {"risk": "Pressure-driven front is not physical eversion", "evidence": "The MPM emitter advances a solid particle stream; it has no fold inversion or internal pressure traction.", "recommendation": "Use this run only to expose sign, pressure-history, scale, gravity and gross wall-proximity errors; physical eversion claims require Abaqus plus bench imaging."},
+            {"risk": "Coordinate-frame consistency", "evidence": "R71 local frame is X=axial, Y=height, Z=width; lower skin Y=-(R+0.30 mm); webs at Z=+/-half_width.", "recommendation": "Before Abaqus execution, verify the same axis map in tube, blade walls, gravity, contact surfaces and station CAD; verify the lower-skin offset and both web Z planes numerically."},
+            {"risk": "Fluid cavity topology / pressure coupling", "evidence": "The Genesis surrogate contains no gas cavity and cannot audit Abaqus cavity closure.", "recommendation": "In the Abaqus deck inspect Fluid Cavity closed-face topology, shell side (SNEG), cavity reference point (RP), and exactly one inflator connected to the intended cavity; reject duplicate or competing pressure sources."},
         ]
     return {
         "title": "R71 Genesis 1.6 prior/screening run",
         "status": "NOT_RUN_YET",
+        "physical_verdict": "NOT_ASSESSED",
+        "allowed_use": ["Screen coordinate/sign conventions and pressure-history ingestion.", "Screen numerical scale and time-step divisibility.", "Screen gravity direction and gross rigid-wall proximity.", "Screen runtime stability, finite particle positions, particle count and output completeness."],
+        "prohibited_claims": ["Do not claim hollow-tube eversion or a verified fold-inversion locus.", "Do not claim real physical growth speed or a validated v(p) law.", "Do not claim a measured pressure-onset or pressure-to-start threshold.", "Do not infer membrane stress, strain, wrinkling, fold radius or wrinkle length scale.", "Do not claim Abaqus contact, energy, cavity, pressure or solver acceptance from this Genesis run.", "Do not extrapolate to the 1 m prototype, full blade, or field operation."],
+        "nozzle_position_m": [NOZZLE_X_M, 0.0, 0.0],
+        "front_measurement": "Independent particle-position measurement: 99th percentile of particle X; not used as emitter position or emission feedback.",
+        "gas_history_method": "numpy.interp linear interpolation on the validated OpenModelica CSV time_s samples",
+        "p_start_source": "r71_params_v0_3.json/gas.pStartGauge_Pa",
+        "p_start_value_Pa": p_start_pa,
+        "mobility_interpretation": "provisional first-order numerical closure; not measured v(p) and not a physical growth-speed prediction",
         "model_class": "pressure-driven MPM particle-extrusion surrogate; solid stream, not hollow everting membrane",
         "not_abaqus_acceptance": True,
         "parameters": {
@@ -126,7 +128,7 @@ def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.nd
             "particle_size_m": args.particle_size, "steps": args.steps,
             "scene_dt_s": sim_dt, "mpm_dt_s": MPM_DT_S, "mpm_substeps_per_scene_step": mpm_substeps,
             "mobility_scale": args.mobility_scale, "growth_mobility_m_s_Pa": gas["growth_mobility_m_s_Pa"],
-            "growth_onset_pressure_Pa": float(params["pressure"]["working_gauge_kPa"]) * 1000.0,
+            "growth_onset_pressure_Pa": p_start_pa,
             "OD_mm": tube["nominal_diameter_mm"], "natural_ID_mm": tube["natural_diameter_mm"],
             "R_mm": tube["R_mm"], "lower_skin_gap_mm": 0.30,
             "lower_skin_Y_mm": -(float(tube["R_mm"]) + 0.30),
@@ -138,6 +140,7 @@ def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.nd
             "pump_flow_source": "OpenModelica R71_gas_boundary.csv mdot_kg_s; no fabricated CSV",
             "web_Z_planes_mm": station["web_z_mm"],
             "coordinate_map": "X=axial, Y=blade height, Z=blade width; gravity=(0,-9.81,0)",
+            "nozzle_position_m": [NOZZLE_X_M, 0.0, 0.0],
         },
         "parameter_mapping_table": [
             {"R71_source": "tube.natural_diameter_mm", "value": tube["natural_diameter_mm"], "Genesis_use": "circular emitter diameter in metres", "limitation": "solid particle stream, no inner lumen"},
@@ -161,7 +164,10 @@ def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.nd
             "max_steps": 3000, "max_particles": 200000,
             "mpm_dt_s": MPM_DT_S, "scene_dt_divisibility": "scene_dt / mpm_dt must be an integer",
             "no_np_clip_growth_speed": True, "no_get_state_api": True,
-            "particle_count_runtime_gate": ">50 active particles required for a meaningful run",
+            "particle_count_runtime_gate": ">50 active particles required for a meaningful screening run; not a physical validation gate",
+            "finite_positions_required": True, "steps_completed_must_equal_requested": True,
+            "nonempty_progress_csv_required": True, "front_proxy_must_be_finite": True,
+            "no_particle_recycling_required": True,
             "out_directory": str(OUT_DIR), "finite_state_gate": True,
             "domain_m": {"lower": [-0.10, -0.10, -0.30], "upper": [0.40, 0.10, 0.30]},
             "gravity_m_s2": [0.0, -9.81, 0.0],
@@ -215,7 +221,7 @@ def main() -> int:
     nu = float(params["film"]["nu_contrast"])
     e_mpm = 4.0 * c10_pa * (1.0 + nu)
     rho = float(params["film"]["density_kg_m3"])
-    p_start = float(params["pressure"]["working_gauge_kPa"]) * 1000.0
+    p_start = float(params["gas"]["pStartGauge_Pa"])
     mobility = float(params["gas"]["growth_mobility_m_s_Pa"]) * args.mobility_scale
     # Domain encloses the real 18m/50m web planes, unlike the smaller tutorial box.
     lower = (-0.10, -0.10, -max(0.30, half_width_m + 0.02))
@@ -242,13 +248,13 @@ def main() -> int:
 
     start_wall = time.perf_counter()
     rows = []
-    x_front_m = 0.0
+    front_x_proxy_m = float("nan")
     p_gauge = 0.0
     max_seen_particles = 0
     recycled = False
     with csv_path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=("step", "time_s", "p_gauge_kPa", "x_front_mm",
-                                               "tip_x_mm", "min_z_mm", "max_z_mm", "contact_proxy"))
+        writer = csv.DictWriter(f, fieldnames=("step", "time_s", "p_gauge_kPa", "front_x_proxy_mm",
+                                               "min_z_mm", "max_z_mm", "contact_proxy"))
         writer.writeheader()
         for step in range(args.steps):
             time_s = (step + 1) * sim_dt
@@ -259,8 +265,8 @@ def main() -> int:
             v_raw = mobility * max(0.0, p_gauge - p_start)
             v_flow = q_cavity / area
             v_growth = min(v_raw, v_flow)
-            if v_growth > 0.0 and x_front_m < 0.395:
-                emitter.emit(pos=(x_front_m, 0.0, 0.0), direction=(1.0, 0.0, 0.0),
+            if v_growth > 0.0 and emitter.next_particle < args.max_particles:
+                emitter.emit(pos=(NOZZLE_X_M, 0.0, 0.0), direction=(1.0, 0.0, 0.0),
                              speed=v_growth, droplet_shape="circle", droplet_size=tube_d)
             scene.step()
             # Genesis 1.6 returns a single-environment (N,3) array; do not index [0].
@@ -274,7 +280,7 @@ def main() -> int:
             if n_particles:
                 if not np.isfinite(positions).all():
                     raise RuntimeError("Non-finite MPM particle positions")
-                x_front_m = material_density_front(positions, args.particle_size)
+                front_x_proxy_m = material_density_front(positions, args.particle_size)
                 min_z = float(np.min(positions[:, 2]))
                 max_z = float(np.max(positions[:, 2]))
                 # Contact proxy = fraction of particles within 2 particle diameters of a wall.
@@ -287,7 +293,7 @@ def main() -> int:
                 min_z = max_z = float("nan")
                 contact_proxy = 0.0
             row = {"step": step + 1, "time_s": time_s, "p_gauge_kPa": p_gauge / 1000.0,
-                   "x_front_mm": x_front_m * 1000.0, "tip_x_mm": x_front_m * 1000.0,
+                   "front_x_proxy_mm": front_x_proxy_m * 1000.0,
                    "min_z_mm": min_z * 1000.0, "max_z_mm": max_z * 1000.0,
                    "contact_proxy": contact_proxy}
             writer.writerow(row)
@@ -296,22 +302,39 @@ def main() -> int:
     final_positions = np.asarray(emitter.entity.get_particles_pos())
     np.save(npy_path, final_positions)
     elapsed = time.perf_counter() - start_wall
+    finite_positions = bool(final_positions.ndim == 2 and final_positions.shape[1] == 3 and np.isfinite(final_positions).all())
+    csv_nonempty = bool(csv_path.is_file() and csv_path.stat().st_size > 0 and len(rows) > 0)
+    front_values = [float(row["front_x_proxy_mm"]) for row in rows]
+    front_finite = bool(front_values) and all(math.isfinite(v) for v in front_values)
+    front_deltas = np.diff(np.asarray(front_values, dtype=np.float64)) if len(front_values) > 1 else np.asarray([], dtype=np.float64)
+    front_monotonic_fraction = (float(np.count_nonzero(front_deltas >= -1e-9) / len(front_deltas))
+                                if len(front_deltas) else None)
+    steps_complete = len(rows) == args.steps
+    no_recycle = not recycled
+    screening_complete = (len(final_positions) > 50 and finite_positions and steps_complete and
+                          no_recycle and csv_nonempty and front_finite and elapsed <= 300.0)
     report.update({
-        "status": "PASS_SCREENING_RUN" if len(final_positions) > 50 and not recycled and elapsed <= 300.0 else "FAIL_OR_INCONCLUSIVE",
+        "status": "SCREENING_COMPLETE_NO_FATAL_ERROR" if screening_complete else "SCREENING_INCOMPLETE_OR_FATAL_ERROR",
+        "physical_verdict": "NOT_ASSESSED",
         "runtime": {"wall_seconds": elapsed, "steps_completed": len(rows),
+                    "requested_steps": args.steps, "steps_complete": steps_complete,
                     "active_particles_final": int(len(final_positions)), "max_particles_seen": max_seen_particles,
-                    "particle_cap_reached_or_recycled": recycled, "target_5min_met": elapsed <= 300.0},
-        "results": {"x_front_final_mm": float(rows[-1]["x_front_mm"]),
-                    "tip_x_final_mm": float(rows[-1]["tip_x_mm"]),
-                    "min_z_final_mm": float(rows[-1]["min_z_mm"]),
-                    "max_z_final_mm": float(rows[-1]["max_z_mm"]),
-                    "contact_proxy_final": float(rows[-1]["contact_proxy"]),
-                    "front_definition": "observed material-density gradient: last axial histogram bin above 10% of peak occupancy; not a fold-inversion locus"},
-        "output_files": {"progress_csv": str(csv_path), "report_json": str(report_path), "final_particles_npy": str(npy_path)},
+                    "particle_cap_reached_or_recycled": recycled, "no_recycle": no_recycle,
+                    "finite_positions": finite_positions, "nonempty_progress_csv": csv_nonempty,
+                    "front_proxy_finite": front_finite, "target_5min_met": elapsed <= 300.0},
+        "results": {"front_x_proxy_final_mm": float(front_values[-1]) if front_values else None,
+                    "front_measurement": "99th percentile of observed particle X; independent of fixed emitter position",
+                    "front_monotonic_fraction": front_monotonic_fraction,
+                    "front_monotonic_fraction_role": "diagnostic only; not a screening success criterion",
+                    "min_z_final_mm": float(rows[-1]["min_z_mm"]) if rows else None,
+                    "max_z_final_mm": float(rows[-1]["max_z_mm"]) if rows else None,
+                    "contact_proxy_final": float(rows[-1]["contact_proxy"]) if rows else None},
+        "output_files": {"progress_csv": str(csv_path), "report_json": str(report_path),
+                         "final_particles_npy": str(npy_path)},
     })
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps({k: report[k] for k in ("status", "runtime", "results", "output_files")}, indent=2, ensure_ascii=False))
-    return 0 if report["status"] == "PASS_SCREENING_RUN" else 2
+    print(json.dumps({k: report[k] for k in ("status", "physical_verdict", "runtime", "results", "output_files")}, indent=2, ensure_ascii=False))
+    return 0 if screening_complete else 2
 
 if __name__ == "__main__":
     raise SystemExit(main())
