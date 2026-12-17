@@ -627,32 +627,28 @@ def _constraint_call(entity, method_name, ids, targets):
         raise RuntimeError(f"FEMEntity.{method_name} is unavailable")
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())
+    if not params:
+        raise RuntimeError(f"No parameters exposed by {method_name}{sig}")
     idx_param = next((p for p in params if any(k in p.name.lower() for k in
-        ("idx", "index", "vertex", "verts"))), None)
+        ("idx", "index", "vertex", "verts", "ids"))), params[0])
     target_param = next((p for p in params if any(k in p.name.lower() for k in
         ("target", "verts_pos", "vertex_pos", "positions"))), None)
-    if idx_param is None:
-        raise RuntimeError(f"Cannot identify vertex-index parameter in {method_name}{sig}")
-    kwargs = {idx_param.name: ids}
-    if target_param is not None:
-        kwargs[target_param.name] = targets
-    elif method_name != "set_vertex_constraints" and len(params) >= 2:
-        fn(ids, targets)
-        return
+    wants_targets = target_param is not None or (
+        method_name != "set_vertex_constraints" and len(params) >= 2
+    )
+    call_values = [ids, targets] if wants_targets else [ids]
+    # Use positional calls: this tolerates positional-only parameters and API
+    # releases whose parameter names differ while preserving inspected arity.
     try:
-        fn(**kwargs)
+        fn(*call_values)
     except Exception as first_error:
-        # Some Genesis builds require device tensors rather than NumPy arrays.
         try:
             import torch
             device = "cuda:0" if torch.cuda.is_available() else "cpu"
-            tensor_kwargs = {}
-            for key, value in kwargs.items():
-                if key == idx_param.name:
-                    tensor_kwargs[key] = torch.as_tensor(value, dtype=torch.long, device=device)
-                else:
-                    tensor_kwargs[key] = torch.as_tensor(value, dtype=torch.float32, device=device)
-            fn(**tensor_kwargs)
+            tensor_ids = torch.as_tensor(ids, dtype=torch.long, device=device)
+            tensor_targets = torch.as_tensor(targets, dtype=torch.float32, device=device)
+            tensor_values = [tensor_ids, tensor_targets] if wants_targets else [tensor_ids]
+            fn(*tensor_values)
         except Exception as second_error:
             raise RuntimeError(
                 f"{method_name}{sig} rejected NumPy ({type(first_error).__name__}: {first_error}) "
