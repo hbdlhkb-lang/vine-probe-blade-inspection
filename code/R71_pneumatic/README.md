@@ -12,7 +12,7 @@ components, standard parts and 3D-printed fixtures; no custom parts.
 | T1 gas | abaqus/patch_r70_deck.py converts the R70 cavity to ideal-gas cavity plus Explicit *FLUID INFLATOR with temperature/mass-flow table. Absolute ambient pressure 0.101325 MPa; CHECK NORMALS=YES. | Official SIMULIA cavity/inflator workflow. *FLUID FLUX is unsupported in Explicit, so inflator mass flow is used. No DOF8 pressure BC is paired with it. |
 | T2 cavity | generate_real_cavity_walls.py generates four rigid shell walls for 18m and 50m rectangular slices. | Gurit dimensions from dispatch. Local axes X=axial, Y=width, Z=height; lower skin shifted to z=-(R+0.30) so the R70 tube is tangent. Verify transform against station CAD. |
 | T3 friction | five decks μ=0/0.20/0.30/0.40/0.80; both wall-film and film-film interactions are assigned each scan value. | Constant Coulomb approximation only; static/dynamic not distinguished; values need bench measurement. |
-| T4 film | Neo-Hookean C10=50.3 MPa, D10=0, t=0.12 mm; no yield/plasticity. Elastic contrast E=208 MPa, ν=0.35 available through patcher option. | Pasquier et al., RA-L 2023, arXiv:2306.04048 Table I. ν=0.45 sensitivity is in params but separate deck generation remains a review item. |
+| T4 film | Neo-Hookean C10=50.3 MPa, D10=0, t=0.12 mm; no yield/plasticity. Elastic contrast E=208 MPa, ν=0.35 available through patcher option. | Pasquier et al., RA-L 2023, arXiv:2306.04048 Table I. ν=0.45 elastic sensitivity can be generated with --elastic-contrast --nu 0.45; not yet run. |
 | T5 fields | S/LE/PEEQ/CPRESS/CDISP and ALLIE/ALLAE/ALLKE/ALLWK requests; ODB postprocessor computes max energy ratios. | PEEQ may be absent for hyperelastic-only material. CAE adapter creates separate inner-wall and fold-region NSET/ELSET tracking sets; verify them and CMASS/mass increase in ODB; missing energy history is FAIL. |
 | T6 gas | OpenModelica 1.5 L chamber, Thomas 1620 pump curve, ideal-gas mass balance and dV/dt=A*v_growth; CSV includes p, mdot and v. | Growth mobility is provisional numerical closure, not measured. Replace with measured v(p). One-way boundary transfer only, not bidirectional strong coupling. |
 
@@ -43,7 +43,7 @@ and remain <1–2%.
    abaqus cae noGUI=build_r71_from_r70.py -- --station 18m --mesh 2
    Repeat with station 50m and mesh 4. This exports and patches decks; it does not submit jobs.
 
-3. Inspect each generated deck, then run:
+3. Elastic sensitivity (separate deck family): rerun patch_r70_deck.py on the exported base INP with --elastic-contrast --nu 0.45.\n   Inspect each generated deck, then run:
    abaqus job=R71_18m_mu0.20 input=R71_18m_mu0.20.inp cpus=4 interactive
    Repeat five μ values, both stations and both mesh densities.
    abaqus python extract_r71_odb.py R71_18m_mu0.20.odb
