@@ -9,7 +9,7 @@ components, standard parts and 3D-printed fixtures; no custom parts.
 
 - Corrected the frozen coordinate map to X=axial, Y=blade height, Z=blade width. The lower skin
   is at Y=-(R+0.30 mm), tangent to the R70 tube centered at Y=0; upper/lower and left/right
-  shell element connectivity is reversed as needed so SPOS points outward from the cavity.
+  shell element connectivity is reversed as needed so shell normals point outward; the cavity-facing contact surface is SNEG.
 - Corrected the generated work-folder parameter snapshot: C10=50.3 MPa, D10=0, no plasticity,
   and no stale 1 m target field copied from R70.
 - Corrected the OpenModelica .mos first-line escaped newline that previously commented out
@@ -108,7 +108,7 @@ r71_walls_50m.inc; *_R71_post.json; *_R71_fields.csv; *_R71_fold_color.csv;
   four distinct R70 cavity faces after the 300 mm geometry transformation; run CHECK NORMALS=YES.
 - Confirm exactly one inflator, no DOF-8 boundary row and no *FLUID FLUX; inspect the full
   *FLUID BEHAVIOR / molecular-weight / physical-constants / initial-condition blocks.
-- Confirm generated assembly-level S4R wall elements, rigid bodies, shell sections, outward SPOS
+- Confirm generated assembly-level S4R wall elements, rigid bodies, shell sections, outward-oriented shell normals and cavity-facing SNEG
   sides and General Contact inclusion in the Abaqus release used.
 - Confirm IP_Self and IP_Wall assignments and R71_BLADE_WALLS appear in all five decks for
   both stations; check contact side and N5 lower-skin contact.
