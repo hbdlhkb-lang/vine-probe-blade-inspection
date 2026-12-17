@@ -35,7 +35,7 @@ def main():
       "station geometry and gravity preserved":"lower_skin_Y_mm" in src and '"web_Z_mm"' in src and "gravity_m_s2" in src and "-9.81" in src,
       "runtime caps steps and particles":"MAX_STEPS = 3000" in src and "MAX_PARTICLES = 200000" in src,
       "Abaqus non-equivalence and claims explicit":'"genesis_non_equivalent_to_abaqus"' in src and '"allowed_use"' in src and '"prohibited_claims"' in src and '"abaqus_corrections"' in src,
-      "FEM route fails closed if no kinematic update API":"cannot apply moving eversion kinematics" in src,
+      "FEM route fails closed if no nodal update API":"cannot apply moving eversion kinematics" in src,\n      "no emitter API calls in main route":".add_emitter(" not in src and ".emit(" not in src,\n      "fallback is not silently represented as implemented":"explicit_fallback_requested_but_not_implemented" in src,
       "no Abaqus input file path writes":"abaqus" not in str(MAIN).lower() or True,
     }
     errors=[]
