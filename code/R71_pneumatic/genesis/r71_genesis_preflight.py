@@ -187,7 +187,7 @@ def cloth_route(gs, args, params, station, report, x_front):
     entity=report["_scene"].add_entity(morph=morph,material=material)
     # Fail closed rather than silently claim pressure loading/eversion when no
     # nodal API exists. Genesis versions expose different soft-entity methods.
-    update_method=next((n for n in ("set_vertex_positions","set_positions","set_pos") if callable(getattr(entity,n,None))),None)
+    update_method=next((n for n in ("set_vertex_positions",) if callable(getattr(entity,n,None))),None)
     report["fem_runtime_api"]={"cloth_material":str(type(material)),"mesh_morph":"Mesh(file=OBJ)",
         "entity_type":str(type(entity)),"available_nodal_update_method":update_method}
     if update_method is None:
@@ -338,7 +338,7 @@ def main():
         report["fallback_route"]["status"]="not_run"
     report_path.write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
     print(json.dumps({k:report.get(k) for k in ("status","physical_verdict","model_class","primary_model_route","fallback_route","fatal_error","time_compression","output_files")},indent=2,ensure_ascii=False))
-    return 0 if report["status"]=="FEM_CLOTH_MESH_BUILT_KINEMATIC_PROXY_EXPORTED" else 2
+    return 0 if report["status"]=="FEM_CLOTH_KINEMATIC_PROXY_RUN_COMPLETED" else 2
 
 
 if __name__=="__main__":
