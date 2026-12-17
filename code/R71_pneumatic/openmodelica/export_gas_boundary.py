@@ -3,7 +3,7 @@
 import csv,sys
 src=sys.argv[1] if len(sys.argv)>1 else "R71GasCircuit_res.csv"
 dst=sys.argv[2] if len(sys.argv)>2 else "R71_gas_boundary.csv"
-aliases={"time":"time","p_gauge_Pa":"pGauge","mdot_kg_s":"mDot","v_growth_m_s":"vGrowth"}
+aliases={"time_s":"time","p_gauge_Pa":"pGauge","p_absolute_Pa":"pAbs","mdot_kg_s":"mDot","v_growth_m_s":"vGrowth"}
 with open(src,"r",newline="",encoding="utf-8-sig") as f:
  r=csv.DictReader(f)
  if not r.fieldnames: raise SystemExit("Missing OpenModelica CSV header")
