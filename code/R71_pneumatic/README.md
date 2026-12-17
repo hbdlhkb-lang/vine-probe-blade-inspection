@@ -46,7 +46,9 @@ max(ALLAE/ALLIE)<5% (preferably both <1–2%); mass-scaling added mass must rema
    Inspect each generated deck, then run:
    abaqus job=R71_18m_mu0.20 input=R71_18m_mu0.20.inp cpus=4 interactive
    Repeat five μ values, both stations and both mesh densities.
-   abaqus python extract_r71_odb.py R71_18m_mu0.20.odb\n   cd ..\n   python plot_r71_results.py --gas openmodelica/R71_gas_boundary.csv --fields abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_fields.csv --post abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_post.json
+   abaqus python extract_r71_odb.py R71_18m_mu0.20.odb
+   cd ..
+   python plot_r71_results.py --gas openmodelica/R71_gas_boundary.csv --fields abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_fields.csv --post abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_post.json
 
 ## Outputs
 
