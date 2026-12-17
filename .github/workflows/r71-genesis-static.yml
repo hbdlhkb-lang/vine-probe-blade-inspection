@@ -1,4 +1,4 @@
-name: R71 Genesis static validation
+name: R71 Genesis static validation (legacy workflow name)
 
 on:
   push:
@@ -21,9 +21,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Compile Python files
+      - name: Compile current and compatibility entry points
         run: |
+          python -m py_compile code/R71_pneumatic/genesis/r71_genesis_cloth.py
+          python -m py_compile code/R71_pneumatic/genesis/r71_cloth_check.py
           python -m py_compile code/R71_pneumatic/genesis/r71_genesis_preflight.py
           python -m py_compile code/R71_pneumatic/genesis/r71_preflight_check.py
-      - name: Run static model audit
-        run: python code/R71_pneumatic/genesis/r71_preflight_check.py
+      - name: Run current R71 Cloth audit
+        run: python code/R71_pneumatic/genesis/r71_cloth_check.py
