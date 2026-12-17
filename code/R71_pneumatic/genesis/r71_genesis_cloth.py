@@ -607,14 +607,19 @@ def _constraint_call(entity, method_name, ids, targets):
         raise RuntimeError(f"FEMEntity.{method_name} is unavailable")
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())
-    kwargs = {}
-    for p in params:
-        n = p.name.lower()
-        if any(k in n for k in ("idx", "index", "vertex", "verts")):
-            kwargs[p.name] = ids
-        elif any(k in n for k in ("target", "pos", "constraint")):
-            kwargs[p.name] = targets
-    if len(kwargs) == len(params) and kwargs:
+    idx_param = next((p for p in params if any(k in p.name.lower() for k in
+        ("idx", "index", "vertex", "verts"))), None)
+    target_param = next((p for p in params if any(k in p.name.lower() for k in
+        ("target", "verts_pos", "vertex_pos", "positions"))), None)
+    if idx_param is None:
+        raise RuntimeError(f"Cannot identify vertex-index parameter in {method_name}{sig}")
+    kwargs = {idx_param.name: ids}
+    if target_param is not None:
+        kwargs[target_param.name] = targets
+        fn(**kwargs)
+    elif method_name == "set_vertex_constraints":
+        # Some Genesis builds constrain selected vertices at their current positions;
+        # their targets are then moved with update_constraint_targets().
         fn(**kwargs)
     elif len(params) >= 2:
         fn(ids, targets)
