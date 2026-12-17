@@ -87,7 +87,7 @@ SIMULIA references:
 
 1. CVOL exists and is strictly positive throughout.
 2. CMASS exists, is monotonically nondecreasing, and final CMASS exceeds initial CMASS.
-3. PCAV exists and starts at 0.0 MPa gauge; derived total pressure ambient+PCAV starts at 0.0 MPa gauge (derived total pressure starts at 0.101325 MPa absolute) and PCAV rises.
+3. PCAV exists and starts at 0.0 MPa gauge; derived total pressure ambient+PCAV starts at 0.101325 MPa absolute; PCAV rises.
 4. ALLKE/ALLIE and ALLAE/ALLIE both exist; missing history is FAIL. Both ratios must be <5% (prefer <2%).
 
 Extractor writes explicit flags for each gas-history gate and raises a nonzero failure if the gas history or energy history fails. Check the generated ODB history region keys in the installed Abaqus release; if the expected variables are absent, the run is a FAIL until the output request is corrected.
