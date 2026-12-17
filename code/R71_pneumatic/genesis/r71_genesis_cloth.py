@@ -685,19 +685,26 @@ def main_u_fold() -> int:
     parser.add_argument("--gas-csv", type=Path, default=DEFAULT_GAS_CSV)
     parser.add_argument("--duration-s", type=float, default=20.7)
     parser.add_argument("--steps", type=int, default=207)
-    parser.add_argument("--time-compression", type=float, default=1.0)
+    parser.add_argument("--time-compression", type=float, default=None)
+    parser.add_argument("--solver-dt-s", type=float, default=2.0e-4)
     parser.add_argument("--front-start-mm", type=float, default=80.0)
     parser.add_argument("--front-end-mm", type=float, default=900.0)
     parser.add_argument("--tau-s", type=float, default=0.25)
     parser.add_argument("--material-mode", choices=("r71-e-proxy","e-contrast"), default="r71-e-proxy")
     parser.add_argument("--no-render", action="store_true")
     args = parser.parse_args()
-    if args.steps < 2 or args.duration_s <= 0 or args.time_compression <= 0:
-        parser.error("steps >= 2, duration > 0 and time-compression > 0 required")
+    if args.steps < 2 or args.duration_s <= 0 or args.solver_dt_s <= 0:
+        parser.error("steps >= 2, duration > 0 and solver-dt > 0 required")
     if args.duration_s > SOURCE_HISTORY_S:
         parser.error("duration cannot exceed 20.7 s source history")
     params = read_params()
     gas = read_gas_history(args.gas_csv)
+    source_dt = args.duration_s/(args.steps-1)
+    time_compression = (args.time_compression if args.time_compression is not None
+                        else args.solver_dt_s/source_dt)
+    if time_compression <= 0:
+        parser.error("time-compression must be positive")
+    solver_dt = source_dt*time_compression
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     tube, film = params["tube"], params["film"]
     radius = float(tube["R_mm"]) / 1000.0
@@ -718,7 +725,7 @@ def main_u_fold() -> int:
     shell_path = OUT_DIR / "r71_u_fold_thin_shell.obj"
     write_obj(shell_path, vertices, faces)
     scene = gs.Scene(
-        sim_options=gs.options.SimOptions(dt=2.0e-4, substeps=1, gravity=(0.0,-9.81,0.0)),
+        sim_options=gs.options.SimOptions(dt=solver_dt, substeps=1, gravity=(0.0,-9.81,0.0)),
         fem_options=gs.options.FEMOptions(),
         coupler_options=gs.options.IPCCouplerOptions(
             contact_enable=True, contact_friction_enable=True, two_way_coupling=True),
@@ -734,8 +741,7 @@ def main_u_fold() -> int:
     tail_ids = np.arange(n_theta, dtype=np.int32)
     _constraint_call(shell, "set_vertex_constraints", tail_ids, initial[tail_ids])
     fold_ready = False
-    source_dt = args.duration_s/(args.steps-1)
-    sim_dt = source_dt*args.time_compression
+    sim_dt = solver_dt
     photo_i = int(0.68*(args.steps-1))
     retract_i = int(0.82*(args.steps-1))
     p = np.maximum(gas["p_gauge_Pa"],0.0)
@@ -782,7 +788,7 @@ def main_u_fold() -> int:
         if not np.all(np.isfinite(state)):
             raise RuntimeError(f"Non-finite FEM state at source time {st:.6f}s")
         rows.append({
-            "source_time_s":st,"simulation_time_s":st*args.time_compression,
+            "source_time_s":st,"simulation_time_s":st*time_compression,
             "phase":phase,"p_gauge_Pa":pressure,"p_absolute_Pa":pressure+AMBIENT_PA,
             "mdot_kg_s":mdot,"pressure_fit_lag_speed_m_s":lag_speed,
             "prescribed_fold_front_x_m":front,"genesis_solved_fold_front_x_m":"",
@@ -809,8 +815,9 @@ def main_u_fold() -> int:
                     "web_z_m":[float(x)/1000 for x in params["stations"]["18m"]["web_z_mm"]]},
         "gas_history":{"csv":str(args.gas_csv),"rows":int(len(gas["time_s"])),
             "source_span_s":[float(gas["time_s"][0]),float(gas["time_s"][-1])],
-            "time_compression_factor":args.time_compression,
-            "simulation_duration_s":args.duration_s*args.time_compression,
+            "time_compression_factor":time_compression,
+            "Genesis_solver_dt_s":solver_dt,
+            "simulation_duration_s":args.duration_s*time_compression,
             "pressure_to_speed_gain_m_per_s_Pa":gain,"first_order_lag_tau_s":args.tau_s,
             "mapping":"least-squares fit of source v_growth against gauge pressure plus first-order lag; calibrated mapping, not validated constitutive law"},
         "phases":{"extend_until_s":photo_i*source_dt,"photo_hold_until_s":retract_i*source_dt,
