@@ -23,7 +23,7 @@ def main():
       "fallback explicitly degraded and annular MPM only":"annular MPM particle layers" in src and "degraded fallback only" in src,
       "solid emitter stream forbidden":".add_emitter(" not in src and ".emit(" not in src and "solid emitter" in src,
       "front computed by gas-history velocity integration":"x += 0.5*(last_v+v)*dt" in src and "v_growth" in src,
-      "velocity law uses pressure and flow cap":"v_raw=mobility*max(p-p_start, 0.0)" in src and "v_flow=q/area" in src and "v=min(v_raw, v_flow)" in src,
+      "velocity law uses pressure and flow cap":"v_raw=mobility*max(p-p_start, 0.0)" in src and "v_flow=q/area" in src and "v = min(v_raw, v_flow)" in src,
       "pStart read from R71 JSON":'gas["pStartGauge_Pa"]' in src and p["gas"]["pStartGauge_Pa"]==13790,
       "time compression factor recorded":"compression_factor" in src and "SOURCE_HISTORY_S/duration_s" in src,
       "no np.clip":"np.clip" not in src,
