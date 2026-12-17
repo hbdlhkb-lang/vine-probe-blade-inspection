@@ -1,36 +1,36 @@
 within ;
 model R71GasCircuit
-  // R71 parameter set v0.3. Thomas 1620 curve; reduced-order adiabatic ideal-gas energy and mass balance.
-  // growthMobility is provisional numerical closure, not a measured material law.
+  // R71 v0.3; SI lumped gas circuit. Pump flow is referenced to ambient density.
+  // growthMobility is a provisional numerical closure, not a measured material law.
   import Modelica.Constants.pi;
-  parameter Real Vchamber=1.5e-3;
-  parameter Real Dvine=0.050;
-  parameter Real A=pi*Dvine^2/4;
-  parameter Real Tamb=293.15;
-  parameter Real pamb=101325;
-  parameter Real Rair=287.05;
+  parameter Real Vchamber=1.5e-3 "m3";
+  parameter Real Dvine=0.050 "m";
+  parameter Real A=pi*Dvine^2/4 "m2";
+  parameter Real Tamb=293.15 "K";
+  parameter Real pamb=101325 "Pa absolute";
+  parameter Real Rair=287.05 "J/(kg.K)";
   parameter Real gamma=1.4;
   parameter Real cv=Rair/(gamma-1);
   parameter Real cp=gamma*cv;
-  parameter Real rhoRef=pamb/(Rair*Tamb);
-  parameter Real pStartGauge=11500;
-  parameter Real growthMobility=1e-5 "Replace with measured v(p)";
-  parameter Real pumpQ0=16.5;
-  parameter Real pumpSlope=11.25;
-  Real mGas(start=rhoRef*Vchamber,fixed=true);
-  Real growthLength(start=0,fixed=true);
-  Real Vvine;
-  Real Vtotal;
-  Real Tgas(start=Tamb,fixed=true) "Well-mixed cavity gas temperature [K]";
-  Real pAbs(start=pamb);
-  Real pGauge;
-  Real pumpQ_Lmin;
-  Real pumpQ_m3s;
-  Real mDot;
-  Real vRaw;
-  Real vGrowth;
-  Real qCavity_m3s;
-  Real dVdt;
+  parameter Real rhoRef=pamb/(Rair*Tamb) "kg/m3 at ambient reference";
+  parameter Real pStartGauge=13790 "Pa; v-growth onset closure aligned to 13.79 kPa working gauge target";
+  parameter Real growthMobility=1e-5 "m/(s.Pa); provisional, replace with measured v(p)";
+  parameter Real pumpQ0=16.5 "L/min";
+  parameter Real pumpSlope=11.25 "L/min/bar";
+  Real mGas(start=rhoRef*Vchamber,fixed=true) "kg";
+  Real growthLength(start=0,fixed=true) "m";
+  Real Vvine "m3";
+  Real Vtotal "m3";
+  Real Tgas(start=Tamb,fixed=true) "well-mixed cavity bulk temperature [K]";
+  Real pAbs(start=pamb) "Pa absolute";
+  Real pGauge "Pa gauge";
+  Real pumpQ_Lmin "L/min";
+  Real pumpQ_m3s "m3/s";
+  Real mDot "kg/s";
+  Real vRaw "m/s";
+  Real vGrowth "m/s";
+  Real qCavity_m3s "m3/s";
+  Real dVdt "m3/s";
 equation
   Vvine=A*growthLength;
   Vtotal=Vchamber+Vvine;
