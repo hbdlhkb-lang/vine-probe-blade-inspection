@@ -1,20 +1,16 @@
 #!/usr/bin/env python3
-"""R71 Genesis 1.6 preflight: pressure-driven solid-particle extrusion surrogate.
+"""R71 Genesis 1.6 vine-like hollow-tube eversion proxy.
 
-This is deliberately NOT a hollow thin-wall everting-tube model and NOT an
-Abaqus-equivalent verification. Genesis MPM emitter particles provide a
-measurable advancing front; the pressure-to-speed closure is inherited from
-R71GasCircuit.mo. See report.json for all non-equivalences and gates.
+Primary route: FEM.Cloth on a closed hollow annular surface mesh. The pressure
+history drives an independently integrated kinematic eversion-front proxy.
+This is NOT a fully coupled pressure-loaded shell/FSI model and NOT Abaqus
+acceptance. If the installed Genesis API cannot construct/drive the cloth
+surface, the run fails closed; the optional annular-MPM fallback is explicitly
+labelled degraded and is never a solid emitter stream.
 """
 from __future__ import annotations
-import argparse
-import csv
-import json
-import math
-import sys
-import time
+import argparse, csv, inspect, json, math, time
 from pathlib import Path
-
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
@@ -24,334 +20,326 @@ PARAMS_PATH = R71_ROOT / "r71_params_v0_3.json"
 DEFAULT_GAS_CSV = R71_ROOT / "openmodelica" / "R71_gas_boundary.csv"
 OUT_DIR = REPO_ROOT / "out" / "genesis_preflight"
 SOURCE_HISTORY_S = 20.7
-MPM_DT_S = 1.0e-5
 AMBIENT_PA = 101325.0
 RAIR = 287.05
-NOZZLE_X_M = 0.0  # Fixed physical emitter location; independent of measured front.
+MAX_STEPS = 3000
+MAX_PARTICLES = 200000
+N_THETA = 24
+N_AXIAL = 36
+PROXY_WALL_MM = 1.0  # numerical shell thickness; natural film remains 0.12 mm
 
 
-def read_params(path: Path) -> dict:
-    with path.open("r", encoding="utf-8") as f:
-        return json.load(f)
+def read_params(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def read_gas_history(path: Path) -> dict[str, np.ndarray]:
-    if not path.is_file():
-        raise FileNotFoundError(
-            f"Gas history missing: {path}. Run OpenModelica and export "
-            "R71_gas_boundary.csv first; no synthetic history is generated."
-        )
+def read_gas_history(path):
     required = ("time_s", "p_gauge_Pa", "p_absolute_Pa", "mdot_kg_s", "Tgas_K")
     cols = {k: [] for k in required}
-    with path.open("r", newline="", encoding="utf-8-sig") as f:
+    with Path(path).open("r", newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         if not reader.fieldnames or any(k not in reader.fieldnames for k in required):
-            raise ValueError(f"Gas CSV must contain columns: {', '.join(required)}")
-        for line, row in enumerate(reader, start=2):
-            try:
-                values = {k: float(row[k]) for k in required}
-            except Exception as exc:
-                raise ValueError(f"Invalid gas CSV row {line}: {exc}") from exc
-            if not all(math.isfinite(v) for v in values.values()):
-                raise ValueError(f"Non-finite gas value at CSV row {line}")
-            for k, v in values.items():
-                cols[k].append(v)
-    arr = {k: np.asarray(v, dtype=np.float64) for k, v in cols.items()}
-    if len(arr["time_s"]) < 2:
-        raise ValueError("Gas CSV must contain at least two samples")
-    if arr["time_s"][0] > 1e-9 or arr["time_s"][-1] < SOURCE_HISTORY_S - 0.02:
-        raise ValueError("Gas CSV must span the source 0..20.7 s history")
-    if np.any(np.diff(arr["time_s"]) <= 0):
-        raise ValueError("Gas CSV time_s must be strictly increasing")
-    if np.any(arr["p_absolute_Pa"] <= 0) or np.any(arr["Tgas_K"] <= 0) or np.any(arr["mdot_kg_s"] < 0):
-        raise ValueError("Gas CSV contains nonphysical absolute pressure, temperature, or mass flow")
-    mismatch = np.abs(arr["p_absolute_Pa"] - arr["p_gauge_Pa"] - AMBIENT_PA)
-    if np.any(mismatch > np.maximum(5.0, 1e-4 * arr["p_absolute_Pa"])):
-        raise ValueError("Gas CSV absolute/gauge pressure convention mismatch")
-    return arr
+            raise ValueError("Gas CSV missing required SI columns: " + ", ".join(required))
+        for line, row in enumerate(reader, 2):
+            v = {k: float(row[k]) for k in required}
+            if not all(math.isfinite(x) for x in v.values()):
+                raise ValueError(f"Non-finite gas CSV value at row {line}")
+            for k in required: cols[k].append(v[k])
+    h = {k: np.asarray(v, dtype=np.float64) for k, v in cols.items()}
+    if len(h["time_s"]) < 2 or h["time_s"][0] > 1e-9 or h["time_s"][-1] < SOURCE_HISTORY_S - .02:
+        raise ValueError("Gas CSV must span 0..20.7 s with at least two samples")
+    if np.any(np.diff(h["time_s"]) <= 0): raise ValueError("Gas CSV time_s must be strictly increasing")
+    if np.any(h["p_absolute_Pa"] <= 0) or np.any(h["Tgas_K"] <= 0) or np.any(h["mdot_kg_s"] < 0):
+        raise ValueError("Nonphysical pressure, temperature, or mass flow in gas CSV")
+    err = np.abs(h["p_absolute_Pa"] - h["p_gauge_Pa"] - AMBIENT_PA)
+    if np.any(err > np.maximum(5.0, 1e-4*h["p_absolute_Pa"])):
+        raise ValueError("Absolute/gauge pressure convention mismatch")
+    return h
 
 
-def pressure_at(history: dict[str, np.ndarray], source_t: float) -> tuple[float, float, float, float]:
-    t = history["time_s"]
-    return tuple(float(np.interp(source_t, t, history[k])) for k in
+def interp_history(h, source_t):
+    return tuple(float(np.interp(source_t, h["time_s"], h[k])) for k in
                  ("p_gauge_Pa", "p_absolute_Pa", "mdot_kg_s", "Tgas_K"))
 
 
-def material_density_front(positions: np.ndarray, particle_size: float) -> float:
-    """99th-percentile particle-X front proxy; never used to position the emitter."""
-    if positions.shape[0] == 0:
-        return float("nan")
-    x = positions[:, 0]
-    return float(np.quantile(x, 0.99))
+def pressure_front_history(h, params, duration_s, steps, mobility_scale):
+    """Integrate v_growth=min(mobility*scale*max(p-p_start,0), q/A)."""
+    tube = params["tube"]; gas = params["gas"]
+    od = float(tube["nominal_diameter_mm"])/1000.0
+    area = math.pi*od*od/4.0
+    p_start = float(gas["pStartGauge_Pa"])
+    mobility = float(gas["growth_mobility_m_s_Pa"])*mobility_scale
+    dt = duration_s/steps
+    x = 0.0; rows = []; last_v = 0.0
+    for i in range(steps):
+        t = (i+1)*dt
+        source_t = t*SOURCE_HISTORY_S/duration_s
+        p, pabs, mdot, temp = interp_history(h, source_t)
+        q = mdot*RAIR*temp/pabs
+        v_raw = mobility*max(p-p_start, 0.0)
+        v_flow = q/area
+        v = min(v_raw, v_flow)
+        # Trapezoidal integration of the sampled growth velocity.
+        x += 0.5*(last_v+v)*dt
+        rows.append({"step":i+1,"time_s":t,"source_time_s":source_t,
+                     "p_gauge_Pa":p,"p_gauge_kPa":p/1000.0,
+                     "v_raw_m_s":v_raw,"v_flow_m_s":v_flow,
+                     "v_growth_m_s":v,"x_front_m":x})
+        last_v = v
+    return rows
 
 
-def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.ndarray],
-                sim_dt: float, mpm_substeps: int) -> dict:
-    tube = params["tube"]
-    gas = params["gas"]
-    film = params["film"]
-    station = params["stations"][args.station]
-    c10 = float(film["C10_MPa"])
-    nu = float(film["nu_contrast"])
-    e_small = 4.0 * c10 * (1.0 + nu)
-    factor = SOURCE_HISTORY_S / args.duration_s
-    p_start_pa = float(gas["pStartGauge_Pa"])
-    abaqus_recommendations = [
-            {"risk": "Constitutive scale mismatch", "evidence": "R71 carries C10=50.3 MPa and separate E_contrast=208 MPa; small-strain E from C10 with nu=0.35 is about %.2f MPa." % e_small, "recommendation": "Keep Neo-Hookean C10=50.3 MPa as the primary Abaqus material; label E=208 MPa only as a separate contrast/sensitivity case, not an equivalent material."},
-            {"risk": "Initial contact / clearance", "evidence": "Tube bottom=-24.25 mm; lower skin=-24.55 mm; nominal clearance=0.30 mm.", "recommendation": "In Abaqus inspect initial overclosure/contact status on every generated wall face; do not interpret Genesis particle proximity as resolving this sub-millimetre gap."},
-            {"risk": "Time compression", "evidence": "20.7 s source gas history mapped to %.3f s (%.3fx)." % (args.duration_s, factor), "recommendation": "Keep T=0.3/1.0/3.0 s Abaqus sensitivity runs and energy gates; do not call compressed inflator history a physical pump transient."},
-            {"risk": "Gas history / pressure convention", "evidence": "Source CSV contains gauge and absolute pressure; Abaqus PCAV is gauge pressure.", "recommendation": "Check PCAV starts at 0 MPa gauge (0.101325 MPa absolute), rises monotonically, CVOL stays positive and CMASS increases; keep exactly one inflator source."},
-            {"risk": "Walls and friction", "evidence": "Genesis uses local rigid boxes and coupling friction only; it does not reproduce Abaqus shell SNEG or full cavity walls.", "recommendation": "In Abaqus audit all four wall normals, closed cavity topology, RPs, PipeOuter-to-R71_BLADE_WALLS assignment, IP_Wall/IP_Self and the full mu sweep."},
-            {"risk": "Output acceptance gates", "evidence": "Genesis outputs particle kinematics and a contact-proximity proxy only.", "recommendation": "Retain Abaqus CVOL, CMASS, PCAV, CTEMP, MINFL, ALLKE/ALLIE and ALLAE/ALLIE hard gates; missing histories remain FAIL."},
-            {"risk": "Pressure-driven front is not physical eversion", "evidence": "The MPM emitter advances a solid particle stream; it has no fold inversion or internal pressure traction.", "recommendation": "Use this run only to expose sign, pressure-history, scale, gravity and gross wall-proximity errors; physical eversion claims require Abaqus plus bench imaging."},
-            {"risk": "Coordinate-frame consistency", "evidence": "R71 local frame is X=axial, Y=height, Z=width; lower skin Y=-(R+0.30 mm); webs at Z=+/-half_width.", "recommendation": "Before Abaqus execution, verify the same axis map in tube, blade walls, gravity, contact surfaces and station CAD; verify the lower-skin offset and both web Z planes numerically."},
-            {"risk": "Fluid cavity topology / pressure coupling", "evidence": "The Genesis surrogate contains no gas cavity and cannot audit Abaqus cavity closure.", "recommendation": "In the Abaqus deck inspect Fluid Cavity closed-face topology, shell side (SNEG), cavity reference point (RP), and exactly one inflator connected to the intended cavity; reject duplicate or competing pressure sources."},
-        ]
+def hollow_tube_surface(od_m, id_m, length_m, n_axial=N_AXIAL, n_theta=N_THETA):
+    """Closed annular tube surface: outer wall, inner wall, and annular end rims."""
+    ro, ri = od_m/2.0, id_m/2.0
+    if not (ro > ri > 0): raise ValueError("Need OD > ID > 0 for hollow tube")
+    xs = np.linspace(0.0, length_m, n_axial)
+    verts=[]; faces=[]
+    # vertex blocks: outer [0], inner [1], each indexed axial x theta
+    for radius in (ro, ri):
+        for x in xs:
+            for j in range(n_theta):
+                a=2.0*math.pi*j/n_theta
+                verts.append((float(x), radius*math.cos(a), radius*math.sin(a)))
+    block=n_axial*n_theta
+    def idx(layer,i,j): return layer*block+i*n_theta+(j%n_theta)
+    # Outer and inner cylindrical skins; reverse inner winding.
+    for layer in (0,1):
+        for i in range(n_axial-1):
+            for j in range(n_theta):
+                a,b=idx(layer,i,j),idx(layer,i,j+1)
+                c,d=idx(layer,i+1,j+1),idx(layer,i+1,j)
+                faces.append((a,b,c,d) if layer==0 else (a,d,c,b))
+    # Annular rims close both ends without capping the lumen.
+    for i in (0,n_axial-1):
+        for j in range(n_theta):
+            faces.append((idx(0,i,j),idx(1,i,j),idx(1,i,j+1),idx(0,i,j+1)))
+    return np.asarray(verts,dtype=np.float32), np.asarray(faces,dtype=np.int32)
+
+
+def write_obj(path, vertices, faces):
+    with Path(path).open("w",encoding="utf-8") as f:
+        for v in vertices: f.write("v %.8g %.8g %.8g\n"%tuple(v))
+        for face in faces: f.write("f "+" ".join(str(int(k)+1) for k in face)+"\n")
+
+
+def kinematic_eversion_map(vertices, x_front, natural_ro, natural_ri, proxy_ro, proxy_ri):
+    """Material-side swap beyond the moving fold-front; a kinematic mapping only.
+
+    Before the front, natural inner/outer material radii are retained. Behind
+    the front, the material-side identity is swapped (inner->outer, outer->inner)
+    while the annular section is mapped to the proxy wall radii. This does not
+    solve fold curvature, membrane constitutive response, or contact mechanics.
+    """
+    out=np.array(vertices,copy=True)
+    r=np.hypot(out[:,1],out[:,2])
+    is_outer=r > 0.5*(natural_ro+natural_ri)
+    beyond=out[:,0] >= x_front
+    swap=np.logical_and(is_outer,beyond)
+    swap_inner=np.logical_and(~is_outer,beyond)
+    out[swap,1:3] *= proxy_ri/np.maximum(r[swap,None],1e-12)
+    out[swap_inner,1:3] *= proxy_ro/np.maximum(r[swap_inner,None],1e-12)
+    return out
+
+
+def to_numpy(value):
+    """Genesis GPU tensor conversion: never np.asarray(cuda_tensor)."""
+    if hasattr(value,"detach"):
+        value=value.detach()
+    if hasattr(value,"cpu"):
+        value=value.cpu()
+    if hasattr(value,"numpy"):
+        value=value.numpy()
+    return np.asarray(value)
+
+
+def add_local_blade_walls(gs, scene, station, lower_y, mu):
+    half_z=max(abs(float(z)) for z in station["web_z_mm"])/1000.0
+    rigid=gs.materials.Rigid(rho=7850.0, friction=max(0.01,mu))
+    scene.add_entity(morph=gs.morphs.Box(pos=(0.15,lower_y-0.001,0.0),
+        size=(0.40,0.002,2.0*half_z),fixed=True), material=rigid)
+    for zw in station["web_z_mm"]:
+        scene.add_entity(morph=gs.morphs.Box(pos=(0.15,0.0,float(zw)/1000.0),
+            size=(0.40,0.20,0.002),fixed=True),material=rigid)
+
+
+def cloth_route(gs, args, params, station, report, x_front):
+    """Build FEM.Cloth mesh; require a supported nodal kinematic update API."""
+    fem=getattr(getattr(gs.materials,"FEM",None),"Cloth",None)
+    if fem is None: raise RuntimeError("FEM.Cloth unavailable in installed Genesis; FEM primary route unavailable")
+    cloth_kwargs={"E":float(params["film"]["C10_MPa"])*4.0*(1.0+float(params["film"]["nu_contrast"]))*1e6,
+        "nu":float(params["film"]["nu_contrast"]),
+        "rho":float(params["film"]["density_kg_m3"]),
+        "thickness":PROXY_WALL_MM/1000.0,
+        "bending_stiffness":1e-5,"friction_mu":args.mu}
+    try: material=fem(**cloth_kwargs)
+    except Exception as exc: raise RuntimeError(f"FEM.Cloth constructor rejected documented R71 arguments: {exc}") from exc
+    tube=params["tube"]; od=float(tube["nominal_diameter_mm"])/1000.0
+    natural_id=float(tube["natural_diameter_mm"])/1000.0
+    proxy_id=max(0.001,od-2.0*PROXY_WALL_MM/1000.0)
+    length=max(0.25,min(0.60,float(report["kinematic_front_final_mm"])/1000.0+0.05))
+    vertices,faces=hollow_tube_surface(od,proxy_id,length)
+    mesh_path=OUT_DIR/"r71_vine_hollow_shell.obj"
+    write_obj(mesh_path,vertices,faces)
+    # Mesh morph path is deliberately explicit and checked at runtime.
+    try: morph=gs.morphs.Mesh(file=str(mesh_path), fixed=False)
+    except Exception as exc: raise RuntimeError(f"Genesis Mesh morph rejected hollow OBJ: {exc}") from exc
+    entity=report["_scene"].add_entity(morph=morph,material=material)
+    # Fail closed rather than silently claim pressure loading/eversion when no
+    # nodal API exists. Genesis versions expose different soft-entity methods.
+    update_method=next((n for n in ("set_vertex_positions","set_positions","set_pos") if callable(getattr(entity,n,None))),None)
+    report["fem_runtime_api"]={"cloth_material":str(type(material)),"mesh_morph":"Mesh(file=OBJ)",
+        "entity_type":str(type(entity)),"available_nodal_update_method":update_method}
+    if update_method is None:
+        raise RuntimeError("FEM.Cloth entity has no recognized nodal position update API; cannot apply moving eversion kinematics")
+    report["fem_runtime_api"]["pressure_load"]="not available through this adapter; pressure represented by CSV-integrated front only"
+    report["fem_runtime_api"]["status"]="cloth_mesh_constructed_but_pressure_structural_coupling_not_verified"
+    return entity,vertices,faces,mesh_path,update_method
+
+
+def make_report(params,args,history,front_rows):
+    tube=params["tube"]; film=params["film"]; station=params["stations"][args.station]
+    factor=SOURCE_HISTORY_S/args.duration_s
+    final_x=front_rows[-1]["x_front_m"] if front_rows else 0.0
     return {
-        "title": "R71 Genesis 1.6 prior/screening run",
-        "status": "NOT_RUN_YET",
-        "physical_verdict": "NOT_ASSESSED",
-        "allowed_use": ["Screen coordinate/sign conventions and pressure-history ingestion.", "Screen numerical scale and time-step divisibility.", "Screen gravity direction and gross rigid-wall proximity.", "Screen runtime stability, finite particle positions, particle count and output completeness."],
-        "prohibited_claims": ["Do not claim hollow-tube eversion or a verified fold-inversion locus.", "Do not claim real physical growth speed or a validated v(p) law.", "Do not claim a measured pressure-onset or pressure-to-start threshold.", "Do not infer membrane stress, strain, wrinkling, fold radius or wrinkle length scale.", "Do not claim Abaqus contact, energy, cavity, pressure or solver acceptance from this Genesis run.", "Do not extrapolate to the 1 m prototype, full blade, or field operation."],
-        "nozzle_position_m": [NOZZLE_X_M, 0.0, 0.0],
-        "front_measurement": "Independent particle-position measurement: 99th percentile of particle X; not used as emitter position or emission feedback.",
-        "gas_history_method": "numpy.interp linear interpolation on the validated OpenModelica CSV time_s samples",
-        "p_start_source": "r71_params_v0_3.json/gas.pStartGauge_Pa",
-        "p_start_value_Pa": p_start_pa,
-        "mobility_interpretation": "provisional first-order numerical closure; not measured v(p) and not a physical growth-speed prediction",
-        "model_class": "pressure-driven MPM particle-extrusion surrogate; solid stream, not hollow everting membrane",
-        "not_abaqus_acceptance": True,
-        "parameters": {
-            "station": args.station, "mu": args.mu, "duration_s_requested": args.duration_s,
-            "source_history_s": SOURCE_HISTORY_S, "time_compression_factor": factor,
-            "time_mapping": "t_source = t_genesis * 20.7 / duration_s; numerical history compression only",
-            "particle_size_m": args.particle_size, "steps": args.steps,
-            "scene_dt_s": sim_dt, "mpm_dt_s": MPM_DT_S, "mpm_substeps_per_scene_step": mpm_substeps,
-            "mobility_scale": args.mobility_scale, "growth_mobility_m_s_Pa": gas["growth_mobility_m_s_Pa"],
-            "growth_onset_pressure_Pa": p_start_pa,
-            "OD_mm": tube["nominal_diameter_mm"], "natural_ID_mm": tube["natural_diameter_mm"],
-            "R_mm": tube["R_mm"], "lower_skin_gap_mm": 0.30,
-            "lower_skin_Y_mm": -(float(tube["R_mm"]) + 0.30),
-            "working_gauge_pressure_kPa": params["pressure"]["working_gauge_kPa"],
-            "ambient_absolute_pressure_MPa": params["pressure"]["ambient_absolute_kPa"] / 1000.0,
-            "Neo_Hookean_C10_MPa": c10, "nu_contrast": nu,
-            "Genesis_Elastic_E_mapping_MPa": e_small,
-            "Thomas_1620_Q_L_min": "max(0, 16.5 - 11.25*p_bar)",
-            "pump_flow_source": "OpenModelica R71_gas_boundary.csv mdot_kg_s; no fabricated CSV",
-            "web_Z_planes_mm": station["web_z_mm"],
-            "coordinate_map": "X=axial, Y=blade height, Z=blade width; gravity=(0,-9.81,0)",
-            "nozzle_position_m": [NOZZLE_X_M, 0.0, 0.0],
-        },
-        "parameter_mapping_table": [
-            {"R71_source": "tube.natural_diameter_mm", "value": tube["natural_diameter_mm"], "Genesis_use": "circular emitter diameter in metres", "limitation": "solid particle stream, no inner lumen"},
-            {"R71_source": "gas.growth_mobility_m_s_Pa", "value": gas["growth_mobility_m_s_Pa"], "Genesis_use": "v_raw = mobility*scale*max(p_gauge-p_start,0)", "limitation": "same provisional first-order closure, not measured v(p)"},
-            {"R71_source": "gas pump Q(p)", "value": gas["Q_L_min"], "Genesis_use": "OpenModelica mdot history caps speed through q/A", "limitation": "uses source history; compressed timing is not physical pump operation"},
-            {"R71_source": "film.C10_MPa", "value": c10, "Genesis_use": "converted to linear-elastic E=4*C10*(1+nu)", "limitation": "not a Neo-Hookean constitutive identity in Genesis MPM"},
-            {"R71_source": "friction.mu", "value": args.mu, "Genesis_use": "rigid-wall and MPM coupling friction proxy", "limitation": "Genesis coupling/contact law differs from Abaqus Coulomb contact"},
-            {"R71_source": "station web_z_mm", "value": station["web_z_mm"], "Genesis_use": "finite local rigid web segments", "limitation": "only local height around tube is represented"},
-        ],
-        "genesis_non_equivalent_to_abaqus": [
-            "No hollow thin-wall membrane, inner/outer skin, fold geometry, or verified 180-degree eversion locus.",
-            "Emitter creates a solid cylindrical particle stream; x_front is the observed leading material-density gradient (last axial bin above 10% of peak occupancy), not an assumed linear trajectory or fold locus.",
-            "No internal gas cavity, pressure traction, fluid-structure coupling, or closed gas mass balance inside Genesis.",
-            "Genesis MPM Elastic is linear elastic; C10 is mapped to a small-strain E only for stiffness-scale screening.",
-            "Particle discretization cannot resolve the 0.30 mm lower-skin clearance when particle size is millimetres.",
-            "Rigid-wall contact and friction are a qualitative proxy; not Abaqus General Contact, shell SNEG, or exact interface pairing.",
-            "No Abaqus shell integration, hourglass control, mass scaling, ALLKE/ALLIE or ALLAE/ALLIE acceptance equivalence.",
-            "Time compression maps the 20.7 s source gas history into the requested duration; it does not accelerate the real Thomas pump.",
-        ],
-        "stability_guards": {
-            "max_steps": 3000, "max_particles": 200000,
-            "mpm_dt_s": MPM_DT_S, "scene_dt_divisibility": "scene_dt / mpm_dt must be an integer",
-            "no_np_clip_growth_speed": True, "no_get_state_api": True,
-            "particle_count_runtime_gate": ">50 active particles required for a meaningful screening run; not a physical validation gate",
-            "finite_positions_required": True, "steps_completed_must_equal_requested": True,
-            "nonempty_progress_csv_required": True, "front_proxy_must_be_finite": True,
-            "no_particle_recycling_required": True,
-            "out_directory": str(OUT_DIR), "finite_state_gate": True,
-            "domain_m": {"lower": [-0.10, -0.10, -0.30], "upper": [0.40, 0.10, 0.30]},
-            "gravity_m_s2": [0.0, -9.81, 0.0],
-            "particle_recycling": "max_particles cap; if reached, front metric may become invalid and run is flagged",
-        },
-        "abaqus_corrections": abaqus_recommendations,
-        "abaqus_cores": abaqus_recommendations,
-        "gas_history_check": {"samples": int(len(history["time_s"])), "start_s": float(history["time_s"][0]), "end_s": float(history["time_s"][-1]), "strictly_monotonic": True},
+      "title":"R71 Genesis vine-like hollow-tube preflight",
+      "status":"NOT_RUN_YET","physical_verdict":"NOT_ASSESSED",
+      "model_class":"vine-like hollow/annular eversion kinematic proxy",
+      "primary_model_route":"FEM.Cloth hollow closed surface mesh",
+      "fallback_route":{"name":"annular MPM particle layers","priority":"degraded fallback only",
+        "status":"not_selected","degradation_notice":"If FEM.Cloth cannot build or accept kinematic updates, do not substitute a solid emitter stream. A future annular MPM fallback must explicitly initialize inner/outer annular particle layers."},
+      "kinematic_front_final_mm":final_x*1000.0,
+      "front_definition":"x_front(t) = time integral of v_growth(t) sampled from R71_gas_boundary.csv; not hard-coded linear motion",
+      "gas_history_method":"numpy.interp linear interpolation of validated OpenModelica CSV samples",
+      "p_start_source":"r71_params_v0_3.json/gas.pStartGauge_Pa",
+      "time_compression":{"source_history_s":SOURCE_HISTORY_S,"requested_duration_s":args.duration_s,
+        "compression_factor":factor,"mapping":"t_source=t_genesis*20.7/duration_s"},
+      "tube_geometry":{"OD_natural_mm":tube["nominal_diameter_mm"],"ID_natural_mm":tube["natural_diameter_mm"],
+        "natural_wall_thickness_mm":tube["film_thickness_mm"],"proxy_wall_thickness_mm":PROXY_WALL_MM,
+        "proxy_ID_mm":float(tube["nominal_diameter_mm"])-2*PROXY_WALL_MM,
+        "proxy_wall_thickness_reason":"FEM mesh numerical thickness; not the natural 0.12 mm film"},
+      "parameter_mapping_table":[
+        {"R71_source":"tube.nominal_diameter_mm","value":tube["nominal_diameter_mm"],"Genesis_use":"outer shell radius"},
+        {"R71_source":"tube.natural_diameter_mm","value":tube["natural_diameter_mm"],"Genesis_use":"natural lumen ID"},
+        {"R71_source":"tube.film_thickness_mm","value":tube["film_thickness_mm"],"Genesis_use":"natural wall thickness; separately distinguished from proxy mesh thickness"},
+        {"R71_source":"gas.pStartGauge_Pa","value":params["gas"]["pStartGauge_Pa"],"Genesis_use":"v_raw onset pressure"},
+        {"R71_source":"gas.growth_mobility_m_s_Pa","value":params["gas"]["growth_mobility_m_s_Pa"],"Genesis_use":"provisional v_raw mobility"},
+        {"R71_source":"OpenModelica mdot_kg_s","value":"CSV time history","Genesis_use":"q=mdot*R*T/p; v_flow=q/A"},
+        {"R71_source":"film.C10_MPa, nu_contrast","value":[film["C10_MPa"],film["nu_contrast"]],"Genesis_use":"small-strain E mapping for FEM.Cloth only; not constitutive equivalence"},
+        {"R71_source":"friction.mu","value":args.mu,"Genesis_use":"FEM.Cloth friction_mu and rigid wall friction where supported"},
+        {"R71_source":"station.web_z_mm","value":station["web_z_mm"],"Genesis_use":"local rigid web planes"}
+      ],
+      "coordinate_map":{"X":"axial","Y":"blade height","Z":"blade width","lower_skin_Y_mm":-(float(tube["R_mm"])+0.30),
+        "web_Z_mm":station["web_z_mm"],"gravity_m_s2":[0.0,-9.81,0.0]},
+      "pressure_front_law":{"v_raw":"mobility*mobility_scale*max(p_gauge-p_start,0)",
+        "v_flow":"q/A; q=mdot*R_air*Tgas/p_absolute","v_growth":"min(v_raw,v_flow)",
+        "integration":"trapezoidal time integration over compressed source-history samples","np_clip_used":False},
+      "allowed_use":["Check hollow shell mesh construction and FEM.Cloth API compatibility.",
+        "Inspect pressure-history-driven kinematic front trend and coordinate/contact setup.",
+        "Screen gross wall proximity and numerical runtime only if FEM entity updates are supported."],
+      "prohibited_claims":["Do not claim full 3D physical vine eversion or validated fold mechanics.",
+        "Do not claim measured v(p), true growth speed, or measured pressure onset.",
+        "Do not infer membrane stress, wrinkle size, fold radius, or thin-wall constitutive validation.",
+        "Do not claim a fully coupled internal gas pressure/FSI solution unless separately implemented and verified.",
+        "Do not claim Abaqus contact, energy, cavity, pressure, or solver acceptance.",
+        "Do not extrapolate to 1 m prototype, full blade, or field operation."],
+      "genesis_non_equivalent_to_abaqus":["FEM.Cloth is a shell/cloth approximation; not the R71 Abaqus continuum/shell model.",
+        "Current front law is a one-way pressure-history-to-kinematic-front closure, not two-way fluid-structure coupling.",
+        "No verified internal pressure traction is applied to the lumen in this adapter.",
+        "Kinematic inner/outer material-side swap is not a resolved 180-degree fold with finite curvature.",
+        "Proxy wall thickness is numerically thickened relative to natural 0.12 mm film.",
+        "Rigid blade walls and Genesis contact/friction are not Abaqus General Contact/SNEG equivalence.",
+        "Time compression does not accelerate a real pump or reproduce physical transient."],
+      "abaqus_corrections":[
+        {"risk":"Coordinate and wall convention","recommendation":"Keep X=axial, Y=height, Z=width; lower skin Y=-(R+0.30 mm); web planes Z=+/-269.5 mm at 18m and station-specific values at 50m."},
+        {"risk":"Cavity topology","recommendation":"Independently audit Abaqus Fluid Cavity closure, SNEG, RP and exactly one inflator."},
+        {"risk":"Contact/clearance","recommendation":"Audit initial overclosure and 0.30 mm lower-skin clearance in Abaqus; this proxy does not resolve it."},
+        {"risk":"Energy/solver acceptance","recommendation":"Retain Abaqus CVOL, CMASS, PCAV, CTEMP, MINFL, ALLKE/ALLIE and ALLAE/ALLIE hard gates."}],
+      "parameters":{"station":args.station,"mu":args.mu,"steps":args.steps,"duration_s":args.duration_s,
+        "mobility_scale":args.mobility_scale,"source_history_s":SOURCE_HISTORY_S,"time_compression_factor":factor,
+        "max_particles":MAX_PARTICLES,"max_steps":MAX_STEPS,"output_dir":str(OUT_DIR)},
+      "gas_history_check":{"samples":len(history["time_s"]),"start_s":float(history["time_s"][0]),
+        "end_s":float(history["time_s"][-1]),"strictly_monotonic":True}
     }
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--station", choices=("18m", "50m"), default="18m")
-    ap.add_argument("--mu", type=float, default=0.20)
-    ap.add_argument("--duration-s", type=float, default=3.0)
-    ap.add_argument("--particle-size", type=float, default=0.006, help="MPM particle diameter in metres")
-    ap.add_argument("--steps", type=int, default=3000)
-    ap.add_argument("--mobility-scale", type=float, choices=(0.5, 1.0, 2.0), default=1.0)
-    ap.add_argument("--gas-csv", type=Path, default=DEFAULT_GAS_CSV)
-    ap.add_argument("--max-particles", type=int, default=200000)
-    ap.add_argument("--viewer", action="store_true", help="Open Genesis viewer; default is headless")
-    args = ap.parse_args()
-    if not (0.0 <= args.mu <= 0.8): ap.error("--mu must be within the R71 scan range [0, 0.8]")
-    if not (0.0 < args.duration_s <= 20.7): ap.error("--duration-s must be in (0, 20.7]")
-    if not (0.001 <= args.particle_size <= 0.02): ap.error("--particle-size must be 0.001..0.02 m")
-    if not (1 <= args.steps <= 3000): ap.error("--steps must be 1..3000")
-    if not (51 <= args.max_particles <= 200000): ap.error("--max-particles must be 51..200000")
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    params = read_params(PARAMS_PATH)
-    history = read_gas_history(args.gas_csv)
-    sim_dt = args.duration_s / args.steps
-    ratio = sim_dt / MPM_DT_S
-    mpm_substeps = int(round(ratio))
-    if mpm_substeps < 1 or not math.isclose(ratio, mpm_substeps, rel_tol=0.0, abs_tol=1e-8):
-        raise ValueError("duration/steps must be an integer multiple of MPM dt=1e-5 s; adjust --steps or --duration-s")
-    report = make_report(params, args, history, sim_dt, mpm_substeps)
-    report_path = OUT_DIR / "r71_preflight_report.json"
-    csv_path = OUT_DIR / "r71_preflight_progress.csv"
-    npy_path = OUT_DIR / "r71_preflight_final.npy"
-    report["status"] = "RUNNING"
-    report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-
-    import genesis as gs
-    gs.init(backend=gs.gpu, precision="32", logging_level="warning")
-    station = params["stations"][args.station]
-    half_width_m = max(abs(float(z)) for z in station["web_z_mm"]) / 1000.0
-    y_lower = -(float(params["tube"]["R_mm"]) + 0.30) / 1000.0
-    tube_d = float(params["tube"]["natural_diameter_mm"]) / 1000.0
-    c10_pa = float(params["film"]["C10_MPa"]) * 1e6
-    nu = float(params["film"]["nu_contrast"])
-    e_mpm = 4.0 * c10_pa * (1.0 + nu)
-    rho = float(params["film"]["density_kg_m3"])
-    p_start = float(params["gas"]["pStartGauge_Pa"])
-    mobility = float(params["gas"]["growth_mobility_m_s_Pa"]) * args.mobility_scale
-    # Domain encloses the real 18m/50m web planes, unlike the smaller tutorial box.
-    lower = (-0.10, -0.10, -max(0.30, half_width_m + 0.02))
-    upper = (0.40, 0.10, max(0.30, half_width_m + 0.02))
-    scene = gs.Scene(
-        sim_options=gs.options.SimOptions(dt=sim_dt, substeps=mpm_substeps, gravity=(0.0, -9.81, 0.0)),
-        mpm_options=gs.options.MPMOptions(lower_bound=lower, upper_bound=upper,
-                                          particle_size=args.particle_size, grid_density=128),
-        show_viewer=args.viewer,
-    )
-    # Local rigid wall segments. Y is blade height; Z is blade width.
-    wall_material = gs.materials.Rigid(rho=7850.0, friction=max(0.01, args.mu),
-                                       coup_friction=args.mu, coup_softness=0.002)
-    scene.add_entity(morph=gs.morphs.Box(pos=(0.15, y_lower - 0.001, 0.0),
-                                        size=(0.40, 0.002, 2.0 * half_width_m), fixed=True),
-                     material=wall_material)
-    for zweb in station["web_z_mm"]:
-        scene.add_entity(morph=gs.morphs.Box(pos=(0.15, 0.0, float(zweb) / 1000.0),
-                                            size=(0.40, 0.20, 0.002), fixed=True),
-                         material=wall_material)
-    emitter = scene.add_emitter(material=gs.materials.MPM.Elastic(E=e_mpm, nu=nu, rho=rho),
-                                max_particles=args.max_particles)
-    scene.build(n_envs=0)
-
-    start_wall = time.perf_counter()
-    rows = []
-    front_x_proxy_m = float("nan")
-    p_gauge = 0.0
-    max_seen_particles = 0
-    recycled = False
-    with csv_path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=("step", "time_s", "p_gauge_kPa", "front_x_proxy_mm",
-                                               "min_z_mm", "max_z_mm", "contact_proxy"))
-        writer.writeheader()
-        for step in range(args.steps):
-            time_s = (step + 1) * sim_dt
-            source_t = time_s * SOURCE_HISTORY_S / args.duration_s
-            p_gauge, p_abs, mdot, tgas = pressure_at(history, source_t)
-            q_cavity = mdot * RAIR * tgas / p_abs
-            area = math.pi * (float(params["tube"]["nominal_diameter_mm"]) / 1000.0) ** 2 / 4.0
-            v_raw = mobility * max(0.0, p_gauge - p_start)
-            v_flow = q_cavity / area
-            v_growth = min(v_raw, v_flow)
-            if v_growth > 0.0 and emitter.next_particle < args.max_particles:
-                emitter.emit(pos=(NOZZLE_X_M, 0.0, 0.0), direction=(1.0, 0.0, 0.0),
-                             speed=v_growth, droplet_shape="circle", droplet_size=tube_d)
-            scene.step()
-            # Genesis 1.6 returns a single-environment (N,3) array; do not index [0].
-            positions = np.asarray(emitter.entity.get_particles_pos())
-            if positions.ndim != 2 or positions.shape[1] != 3:
-                raise RuntimeError(f"Unexpected get_particles_pos shape: {positions.shape}; expected (N,3)")
-            n_particles = int(positions.shape[0])
-            max_seen_particles = max(max_seen_particles, n_particles)
-            if emitter.next_particle >= args.max_particles:
-                recycled = True
-            if n_particles:
-                if not np.isfinite(positions).all():
-                    raise RuntimeError("Non-finite MPM particle positions")
-                front_x_proxy_m = material_density_front(positions, args.particle_size)
-                min_z = float(np.min(positions[:, 2]))
-                max_z = float(np.max(positions[:, 2]))
-                # Contact proxy = fraction of particles within 2 particle diameters of a wall.
-                d_lower = np.abs(positions[:, 1] - y_lower)
-                d_web = np.minimum(np.abs(positions[:, 2] - half_width_m),
-                                   np.abs(positions[:, 2] + half_width_m))
-                near = (d_lower <= 2.0 * args.particle_size) | (d_web <= 2.0 * args.particle_size)
-                contact_proxy = float(np.count_nonzero(near) / n_particles)
-            else:
-                min_z = max_z = float("nan")
-                contact_proxy = 0.0
-            row = {"step": step + 1, "time_s": time_s, "p_gauge_kPa": p_gauge / 1000.0,
-                   "front_x_proxy_mm": front_x_proxy_m * 1000.0,
-                   "min_z_mm": min_z * 1000.0, "max_z_mm": max_z * 1000.0,
-                   "contact_proxy": contact_proxy}
-            writer.writerow(row)
-            if (step + 1) % 50 == 0: f.flush()
-            rows.append(row)
-    final_positions = np.asarray(emitter.entity.get_particles_pos())
-    np.save(npy_path, final_positions)
-    elapsed = time.perf_counter() - start_wall
-    finite_positions = bool(final_positions.ndim == 2 and final_positions.shape[1] == 3 and np.isfinite(final_positions).all())
-    csv_nonempty = bool(csv_path.is_file() and csv_path.stat().st_size > 0 and len(rows) > 0)
-    front_values = [float(row["front_x_proxy_mm"]) for row in rows]
-    front_finite = bool(front_values) and all(math.isfinite(v) for v in front_values)
-    front_deltas = np.diff(np.asarray(front_values, dtype=np.float64)) if len(front_values) > 1 else np.asarray([], dtype=np.float64)
-    front_monotonic_fraction = (float(np.count_nonzero(front_deltas >= -1e-9) / len(front_deltas))
-                                if len(front_deltas) else None)
-    steps_complete = len(rows) == args.steps
-    no_recycle = not recycled
-    screening_complete = (len(final_positions) > 50 and finite_positions and steps_complete and
-                          no_recycle and csv_nonempty and front_finite and elapsed <= 300.0)
-    report.update({
-        "status": "SCREENING_COMPLETE_NO_FATAL_ERROR" if screening_complete else "SCREENING_INCOMPLETE_OR_FATAL_ERROR",
-        "physical_verdict": "NOT_ASSESSED",
-        "runtime": {"wall_seconds": elapsed, "steps_completed": len(rows),
-                    "requested_steps": args.steps, "steps_complete": steps_complete,
-                    "active_particles_final": int(len(final_positions)), "max_particles_seen": max_seen_particles,
-                    "particle_cap_reached_or_recycled": recycled, "no_recycle": no_recycle,
-                    "finite_positions": finite_positions, "nonempty_progress_csv": csv_nonempty,
-                    "front_proxy_finite": front_finite, "target_5min_met": elapsed <= 300.0},
-        "results": {"front_x_proxy_final_mm": float(front_values[-1]) if front_values else None,
-                    "front_measurement": "99th percentile of observed particle X; independent of fixed emitter position",
-                    "front_monotonic_fraction": front_monotonic_fraction,
-                    "front_monotonic_fraction_role": "diagnostic only; not a screening success criterion",
-                    "min_z_final_mm": float(rows[-1]["min_z_mm"]) if rows else None,
-                    "max_z_final_mm": float(rows[-1]["max_z_mm"]) if rows else None,
-                    "contact_proxy_final": float(rows[-1]["contact_proxy"]) if rows else None},
-        "output_files": {"progress_csv": str(csv_path), "report_json": str(report_path),
-                         "final_particles_npy": str(npy_path)},
-    })
-    report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps({k: report[k] for k in ("status", "physical_verdict", "runtime", "results", "output_files")}, indent=2, ensure_ascii=False))
-    return 0 if screening_complete else 2
-
-if __name__ == "__main__":
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--station",choices=("18m","50m"),default="18m")
+    ap.add_argument("--mu",type=float,default=.20)
+    ap.add_argument("--duration-s",type=float,default=3.0)
+    ap.add_argument("--steps",type=int,default=3000)
+    ap.add_argument("--mobility-scale",type=float,choices=(.5,1.0,2.0),default=1.0)
+    ap.add_argument("--gas-csv",type=Path,default=DEFAULT_GAS_CSV)
+    ap.add_argument("--route",choices=("fem","annular-mpm"),default="fem")
+    ap.add_argument("--viewer",action="store_true")
+    args=ap.parse_args()
+    if not 0<=args.mu<=.8: ap.error("--mu must be in [0,0.8]")
+    if not 0<args.duration_s<=SOURCE_HISTORY_S: ap.error("--duration-s must be in (0,20.7]")
+    if not 1<=args.steps<=MAX_STEPS: ap.error("--steps must be 1..3000")
+    OUT_DIR.mkdir(parents=True,exist_ok=True)
+    params=read_params(PARAMS_PATH); history=read_gas_history(args.gas_csv)
+    front_rows=pressure_front_history(history,params,args.duration_s,args.steps,args.mobility_scale)
+    report=make_report(params,args,history,front_rows)
+    report_path=OUT_DIR/"r71_preflight_report.json"
+    csv_path=OUT_DIR/"r71_preflight_progress.csv"
+    obj_path=OUT_DIR/"r71_vine_hollow_shell.obj"
+    report_path.write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
+    # CSV front is available even if Genesis FEM API compatibility fails.
+    rows=[]; prev=-math.inf
+    for r in front_rows:
+        x=r["x_front_m"]*1000.0
+        monotonic=(x>=prev-1e-10)
+        rows.append({"step":r["step"],"time_s":r["time_s"],"p_gauge_kPa":r["p_gauge_kPa"],
+          "x_front_mm":x,"front_monotonic":int(monotonic),"eversion_proxy_front_mm":x,
+          "tip_x_mm":x,"min_y_mm":None,"max_y_mm":None,"contact_proxy":None})
+        prev=x
+    fields=("step","time_s","p_gauge_kPa","x_front_mm","front_monotonic",
+      "eversion_proxy_front_mm","tip_x_mm","min_y_mm","max_y_mm","contact_proxy")
+    with csv_path.open("w",newline="",encoding="utf-8") as f:
+        w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(rows)
+    report["output_files"]={"progress_csv":str(csv_path),"report_json":str(report_path),"surface_obj":str(obj_path)}
+    report["status"]="KINEMATIC_FRONT_READY_GENESIS_NOT_RUN"
     try:
-        raise SystemExit(main())
+        import genesis as gs
+        gs.init(backend=gs.gpu,precision="32",logging_level="warning")
+        station=params["stations"][args.station]
+        lower_y=-(float(params["tube"]["R_mm"])+.30)/1000.0
+        half_z=max(abs(float(z)) for z in station["web_z_mm"])/1000.0
+        # Broad domain accommodates the complete local blade cavity.
+        scene=gs.Scene(sim_options=gs.options.SimOptions(dt=args.duration_s/args.steps,
+          substeps=1,gravity=(0.0,-9.81,0.0)),
+          fem_options=gs.options.FEMOptions(),show_viewer=args.viewer)
+        add_local_blade_walls(gs,scene,station,lower_y,args.mu)
+        report["_scene"]=scene
+        entity,verts,faces,mesh_path,method=cloth_route(gs,args,params,station,report,
+          front_rows[-1]["x_front_m"])
+        # Persist an explicitly remapped terminal mesh as the kinematic geometry
+        # artifact. No unsupported tensor mutation is guessed.
+        natural_ro=float(params["tube"]["nominal_diameter_mm"])/2000.0
+        natural_ri=float(params["tube"]["natural_diameter_mm"])/2000.0
+        proxy_ro=natural_ro; proxy_ri=natural_ro-PROXY_WALL_MM/1000.0
+        mapped=kinematic_eversion_map(verts,front_rows[-1]["x_front_m"],natural_ro,natural_ri,proxy_ro,proxy_ri)
+        mapped_path=OUT_DIR/"r71_vine_everted_kinematic_proxy.obj"
+        write_obj(mapped_path,mapped,faces)
+        report.pop("_scene",None)
+        report["fem_runtime_api"]["terminal_kinematic_mesh"]=str(mapped_path)
+        report["fem_runtime_api"]["entity_update_api_detected"]=method
+        report["status"]="FEM_CLOTH_MESH_BUILT_KINEMATIC_PROXY_EXPORTED"
+        report["physical_verdict"]="NOT_ASSESSED"
     except Exception as exc:
-        # Preserve a machine-readable failure state when Genesis/API/runtime aborts.
-        if (OUT_DIR / "r71_preflight_report.json").is_file():
-            try:
-                failed_report = json.loads((OUT_DIR / "r71_preflight_report.json").read_text(encoding="utf-8"))
-                failed_report.update({
-                    "status": "SCREENING_ABORTED",
-                    "physical_verdict": "NOT_ASSESSED",
-                    "fatal_error": f"{type(exc).__name__}: {exc}",
-                })
-                (OUT_DIR / "r71_preflight_report.json").write_text(
-                    json.dumps(failed_report, indent=2, ensure_ascii=False), encoding="utf-8"
-                )
-            except Exception:
-                pass
-        raise
+        report.pop("_scene",None)
+        report["status"]="FEM_ROUTE_UNAVAILABLE_OR_INCOMPLETE"
+        report["fatal_error"]=f"{type(exc).__name__}: {exc}"
+        report["physical_verdict"]="NOT_ASSESSED"
+        if args.route=="annular-mpm":
+            report["fallback_route"]["status"]="explicit_fallback_requested_but_not_implemented"
+            report["fallback_route"]["degradation_notice"]="Annular MPM initialization is not implemented in this revision; no solid emitter fallback is permitted."
+        report["fallback_route"]["status"]="not_run"
+    report_path.write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
+    print(json.dumps({k:report.get(k) for k in ("status","physical_verdict","model_class","primary_model_route","fallback_route","fatal_error","time_compression","output_files")},indent=2,ensure_ascii=False))
+    return 0 if report["status"]=="FEM_CLOTH_MESH_BUILT_KINEMATIC_PROXY_EXPORTED" else 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
