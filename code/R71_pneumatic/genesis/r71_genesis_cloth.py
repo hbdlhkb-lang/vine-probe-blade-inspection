@@ -248,14 +248,15 @@ def add_blade_walls(gs: Any, scene: Any, params: dict[str, Any], mu: float) -> d
     ) / 1000.0
     center_x = 0.105
     t = 0.002
-    inner_half_z = half_z - t
-    if inner_half_z <= 0 or upper_y - lower_y <= 0:
+    seam_gap = 0.00010
+    inner_half_z = half_z - t - seam_gap
+    if inner_half_z <= 0 or upper_y - lower_y <= 2.0 * seam_gap:
         raise ValueError("Invalid blade cavity dimensions for non-overlapping wall layout")
     rigid = gs.materials.Rigid(
         rho=7850.0, friction=mu, coup_friction=mu, coup_type="ipc_only"
     )
-    # Skins terminate at the inner faces of the webs. Webs occupy the remaining
-    # edge strips; the four solids meet at faces instead of overlapping volumes.
+    # A 0.10 mm seam clearance separates each skin from each web. This avoids
+    # coplanar/overlapping rigid geometry during IPC world validation.
     scene.add_entity(
         morph=gs.morphs.Box(
             pos=(center_x, lower_y - t / 2.0, 0.0),
@@ -277,7 +278,7 @@ def add_blade_walls(gs: Any, scene: Any, params: dict[str, Any], mu: float) -> d
             morph=gs.morphs.Box(
                 pos=(center_x, 0.5 * (lower_y + upper_y),
                      sign * (half_z - t / 2.0)),
-                size=(length_x, upper_y - lower_y, t),
+                size=(length_x, upper_y - lower_y - 2.0 * seam_gap, t),
                 fixed=True,
             ),
             material=rigid,
@@ -290,6 +291,8 @@ def add_blade_walls(gs: Any, scene: Any, params: dict[str, Any], mu: float) -> d
         "web_center_z_m": [-(half_z-t/2.0), half_z-t/2.0],
         "web_thickness_m": t,
         "skin_half_width_m": inner_half_z,
+        "skin_web_seam_clearance_m": seam_gap,
+        "web_skin_seam_clearance_m": seam_gap,
         "rigid_rigid_contact_enabled": False,
         "rigid_ground_contact_enabled": False,
     }
@@ -633,15 +636,28 @@ def _constraint_call(entity, method_name, ids, targets):
     kwargs = {idx_param.name: ids}
     if target_param is not None:
         kwargs[target_param.name] = targets
-        fn(**kwargs)
-    elif method_name == "set_vertex_constraints":
-        # Some Genesis builds constrain selected vertices at their current positions;
-        # their targets are then moved with update_constraint_targets().
-        fn(**kwargs)
-    elif len(params) >= 2:
+    elif method_name != "set_vertex_constraints" and len(params) >= 2:
         fn(ids, targets)
-    else:
-        raise RuntimeError(f"Cannot safely map {method_name}{sig}")
+        return
+    try:
+        fn(**kwargs)
+    except Exception as first_error:
+        # Some Genesis builds require device tensors rather than NumPy arrays.
+        try:
+            import torch
+            device = "cuda:0" if torch.cuda.is_available() else "cpu"
+            tensor_kwargs = {}
+            for key, value in kwargs.items():
+                if key == idx_param.name:
+                    tensor_kwargs[key] = torch.as_tensor(value, dtype=torch.long, device=device)
+                else:
+                    tensor_kwargs[key] = torch.as_tensor(value, dtype=torch.float32, device=device)
+            fn(**tensor_kwargs)
+        except Exception as second_error:
+            raise RuntimeError(
+                f"{method_name}{sig} rejected NumPy ({type(first_error).__name__}: {first_error}) "
+                f"and tensor ({type(second_error).__name__}: {second_error}) arguments"
+            ) from second_error
 
 
 def _set_entity_positions(entity, vertices):
