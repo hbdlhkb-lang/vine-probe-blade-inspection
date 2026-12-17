@@ -215,9 +215,9 @@ def make_report(params,args,history,front_rows):
       "time_compression":{"source_history_s":SOURCE_HISTORY_S,"requested_duration_s":args.duration_s,
         "compression_factor":factor,"mapping":"t_source=t_genesis*20.7/duration_s"},
       "tube_geometry":{"OD_natural_mm":tube["nominal_diameter_mm"],"ID_natural_mm":tube["natural_diameter_mm"],
-        "natural_wall_thickness_mm":tube["film_thickness_mm"],"proxy_wall_thickness_mm":PROXY_WALL_MM,
+        "natural_wall_thickness_mm":tube["film_thickness_mm"],"OD_ID_implied_radial_wall_mm":(float(tube["nominal_diameter_mm"])-float(tube["natural_diameter_mm"]))/2.0,"proxy_wall_thickness_mm":PROXY_WALL_MM,
         "proxy_ID_mm":float(tube["nominal_diameter_mm"])-2*PROXY_WALL_MM,
-        "proxy_wall_thickness_reason":"FEM mesh numerical thickness; not the natural 0.12 mm film"},
+        "proxy_wall_thickness_reason":"FEM mesh numerical thickness; not the natural 0.12 mm film"},\n      "geometry_consistency_warning":{"OD_radius_mm":float(tube["nominal_diameter_mm"])/2.0,"R_parameter_mm":float(tube["R_mm"]),"lower_skin_Y_mm":-(float(tube["R_mm"])+0.30),"centered_OD_lower_extent_Y_mm":-float(tube["nominal_diameter_mm"])/2.0,"OD_ID_implied_radial_wall_mm":(float(tube["nominal_diameter_mm"])-float(tube["natural_diameter_mm"]))/2.0,"film_thickness_parameter_mm":float(tube["film_thickness_mm"]),"warning":"R71 parameter set is internally inconsistent: OD/2 differs from R_mm, and OD-ID radial thickness differs from film_thickness_mm. Do not silently reconcile; confirm tube datum and wall definition before physical interpretation."},
       "parameter_mapping_table":[
         {"R71_source":"tube.nominal_diameter_mm","value":tube["nominal_diameter_mm"],"Genesis_use":"outer shell radius"},
         {"R71_source":"tube.natural_diameter_mm","value":tube["natural_diameter_mm"],"Genesis_use":"natural lumen ID"},
