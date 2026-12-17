@@ -173,7 +173,5 @@ def main():
             raise RuntimeError("FAIL: ALLKE/ALLIE or ALLAE/ALLIE history missing; not quasi-static pass")
         if not gas_history_ok:
             raise RuntimeError("FAIL: require CVOL>0, monotonically increasing CMASS, PCAV initial gauge pressure 0.0 MPa (total absolute 0.101325 MPa), and rising PCAV")
-        if not gas_history_ok:
-            raise RuntimeError("FAIL: require CVOL>0, monotonically increasing CMASS, and PCAV initial absolute pressure 0.101325 MPa")
     finally: odb.close()
 if __name__=="__main__": main()
