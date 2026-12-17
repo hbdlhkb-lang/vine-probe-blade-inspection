@@ -159,7 +159,7 @@ def main():
         raise ValueError("IP_Self or IP_Wall definition missing")
     for mu in (0,.2,.3,.4,.8):
         deck=friction(friction(base,"IP_Self",mu),"IP_Wall",mu)
-        if "R71_BLADE_WALLS" not in deck or "CHECK NORMALS=YES" not in deck:
+        if "R71_BLADE_WALLS" not in deck or "R71_ALL_WALLS, SNEG" not in deck or "CHECK NORMALS=YES" not in deck:
             raise ValueError("Required wall/cavity keyword missing in friction deck")
         name="R71_%s_mu%.2f.inp"%(a.station,mu)
         with open(name,"w") as f: f.write("** R71 v0.3; mu wall-film=%.2f; mu film-film=%.2f; constant Coulomb\n"%(mu,mu)+deck)
