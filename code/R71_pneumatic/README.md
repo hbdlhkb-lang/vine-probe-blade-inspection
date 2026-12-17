@@ -14,7 +14,7 @@ components, standard parts and 3D-printed fixtures; no custom parts.
 | T3 friction | five decks μ=0/0.20/0.30/0.40/0.80; both wall-film and film-film interactions are assigned each scan value. | Constant Coulomb approximation only; static/dynamic not distinguished; values need bench measurement. |
 | T4 film | Neo-Hookean C10=50.3 MPa, D10=0, t=0.12 mm; no yield/plasticity. Elastic contrast E=208 MPa, ν=0.35 available through patcher option. | Pasquier et al., RA-L 2023, arXiv:2306.04048 Table I. ν=0.45 elastic sensitivity can be generated with --elastic-contrast --nu 0.45; not yet run. |
 | T5 fields | S/LE/PEEQ/CPRESS/CDISP and ALLIE/ALLAE/ALLKE/ALLWK requests; ODB postprocessor computes max energy ratios. | PEEQ may be absent for hyperelastic-only material. CAE adapter creates separate inner-wall and fold-region NSET/ELSET tracking sets; verify them and CMASS/mass increase in ODB; missing energy history is FAIL. |
-| T6 gas | OpenModelica 1.5 L chamber, Thomas 1620 pump curve, ideal-gas mass balance and dV/dt=A*v_growth; CSV includes p, mdot and v. | Growth mobility is provisional numerical closure, not measured. Replace with measured v(p). One-way boundary transfer only, not bidirectional strong coupling. |
+| T6 gas | OpenModelica 1.5 L chamber, Thomas 1620 pump curve, adiabatic ideal-gas mass/energy balance and dV/dt=A*v_growth; CSV includes gauge/absolute p, mdot and v. The growth-mobility closure remains provisional. | Growth mobility is provisional numerical closure, not measured. Replace with measured v(p). One-way boundary transfer only, not bidirectional strong coupling. |
 
 ## Locked parameters
 
