@@ -14,6 +14,8 @@ D:\Genesis\venv\Scripts\python.exe code\R71_pneumatic\genesis\r71_genesis_cloth.
 The script expects the real six-column OpenModelica history at:
 code/R71_pneumatic/openmodelica/R71_gas_boundary.csv
 
+The default solver step is 0.0002 s. If --time-compression is omitted, the code derives the compression factor as solver_dt / source_sample_interval. With the default 207 steps over 20.7 source seconds, the numerical replay is compressed to 0.0414 s; this is not the physical pump supply duration. Use --steps 2070 for finer source-history sampling. The chosen factor and solver dt are written to report.json.
+
 If the local CSV is elsewhere, pass --gas-csv D:\path\R71_gas_boundary.csv. It will stop on a missing or malformed source file. No synthetic gas history is generated.
 
 ## Five difficult parts — what is and is not implemented
