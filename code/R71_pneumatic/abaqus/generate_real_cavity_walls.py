@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # R71 v0.3. Local frame: X=axial, Y=blade height, Z=blade width.
 """Generate four rigid shell walls; local station slice, not imported blade CAD."""
-import argparse, math
+import argparse, math, json
 ST={"18m":(269.5,1625.0),"50m":(274.6,476.5)}
 def axis(a,b,h):
     n=max(1,int(math.ceil((b-a)/h)))
@@ -74,4 +74,6 @@ if __name__=="__main__":
     p.add_argument("--gap-mm",type=float,default=.30)
     p.add_argument("--out",default="r71_walls.inc")
     a=p.parse_args()
-    print(build(a.station,a.length_mm,a.mesh_mm,a.radius_mm,a.gap_mm,a.out))
+    summary=build(a.station,a.length_mm,a.mesh_mm,a.radius_mm,a.gap_mm,a.out)
+    with open(a.out+".json","w") as f: json.dump(summary,f,indent=2)
+    print(json.dumps(summary,indent=2))
