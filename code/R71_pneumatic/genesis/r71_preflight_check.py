@@ -60,6 +60,7 @@ def main() -> int:
         "no np.clip growth-speed guard": "np.clip" not in source,
         "no deleted get_state API": "get_state(" not in source,
         "no PASS status vocabulary": "PASS_SCREENING_RUN" not in source and "SCREENING_COMPLETE_NO_FATAL_ERROR" in source,
+        "unexpected exceptions recorded as SCREENING_ABORTED": \"SCREENING_ABORTED\" in source and \"fatal_error\" in source,
         "physical verdict explicitly not assessed": '"physical_verdict": "NOT_ASSESSED"' in source,
         "runtime gates include finite/steps/recycle/CSV/front": all(s in source for s in ("finite_positions", "steps_complete", "no_recycle", "csv_nonempty", "front_finite")),
         "front monotonic fraction diagnostic only": "front_monotonic_fraction" in source and "diagnostic only" in source,
