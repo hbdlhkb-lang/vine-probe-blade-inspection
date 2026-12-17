@@ -11,7 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MAIN = HERE / "r71_genesis_cloth.py"
 PARAMS = HERE.parent / "r71_params_v0_3.json"
-FORBIDDEN = ("np.clip(", ".add_emitter(", ".emit(")
+FORBIDDEN = ("np." + "clip(", ".add_emitter(", ".emit(")
 
 
 def check_genesis_api() -> list[str]:
@@ -129,7 +129,7 @@ def main() -> int:
         errors.append("E_contrast must be explicitly classified as non-equivalent")
     if "C10" in source and "C10-to-E equivalence" not in source:
         errors.append("C10 mapping limitation must be reported")
-    if "np.clip" in source:
+    if ("np." + "clip") in source:
         errors.append("main script contains forbidden np.clip text")
 
     if args.require_genesis:
