@@ -1,7 +1,8 @@
 within ;
 model R71GasCircuit
   // R71 v0.3; SI lumped gas circuit. Pump flow is referenced to ambient density.
-  // growthMobility is a provisional numerical closure, not a measured material law.
+  // First-order system-level numerical closure only; not a measured constitutive law or bidirectional coupling.
+  // Run growthMobilityScale = 0.5, 1.0, 2.0 for sensitivity; replace with bench-measured v(p).
   import Modelica.Constants.pi;
   parameter Real Vchamber=1.5e-3 "m3";
   parameter Real Dvine=0.050 "m";
@@ -14,7 +15,8 @@ model R71GasCircuit
   parameter Real cp=gamma*cv;
   parameter Real rhoRef=pamb/(Rair*Tamb) "kg/m3 at ambient reference";
   parameter Real pStartGauge=13790 "Pa; v-growth onset closure aligned to 13.79 kPa working gauge target";
-  parameter Real growthMobility=1e-5 "m/(s.Pa); provisional, replace with measured v(p)";
+  parameter Real growthMobility=1e-5 "m/(s.Pa); provisional first-order closure, not measured";
+  parameter Real growthMobilityScale=1.0 "dimensionless sensitivity multiplier: 0.5/1/2";
   parameter Real pumpQ0=16.5 "L/min";
   parameter Real pumpSlope=11.25 "L/min/bar";
   Real mGas(start=rhoRef*Vchamber,fixed=true) "kg";
@@ -39,7 +41,7 @@ equation
   pumpQ_Lmin=max(0,pumpQ0-pumpSlope*(pGauge/1e5));
   pumpQ_m3s=pumpQ_Lmin*1e-3/60;
   mDot=rhoRef*pumpQ_m3s;
-  vRaw=growthMobility*max(0,pGauge-pStartGauge);
+  vRaw=(growthMobility*growthMobilityScale)*max(0,pGauge-pStartGauge);
   qCavity_m3s=mDot*Rair*Tgas/pAbs;
   vGrowth=min(vRaw,qCavity_m3s/A);
   dVdt=A*vGrowth;
