@@ -50,7 +50,8 @@ def main():
     tube.Set(name="R71_FOLD_OUTER_TRACK_ELSET", elements=fold_elems)
 """
  src=src.replace("    tube.generateMesh()","    tube.generateMesh()\n"+tracking.rstrip())
-\n src=src.replace("USE_HYPERELASTIC = False","USE_HYPERELASTIC = True")
+
+ src=src.replace("USE_HYPERELASTIC = False","USE_HYPERELASTIC = True")
  src=src.replace("job.submit()\n    job.waitForCompletion()","job.writeInput(consistencyChecking=OFF)  # R71 export only")
  src=src.replace('result["status"] = "ODB generated"','result["status"] = "CAE deck exported only; no ODB generated"')
  r70copy=os.path.join(work,"f3_eversion_full360_fluidcavity.py")
