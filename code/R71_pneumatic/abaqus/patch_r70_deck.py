@@ -43,7 +43,7 @@ def gas_patch(text,rows,temp=293.15):
  fe_duration=0.3; ramp_duration=0.003; source_duration=rows[-1][0]
  time_scale=fe_duration/source_duration
  mass_correction=fe_duration/(fe_duration-0.5*ramp_duration)
- for t,md in rows: table+="%.9g, %.8g, %.12g\\n"%(t*time_scale,temp,(md/time_scale)*mass_correction/1000.0)
+ for t,md in rows: table+="%.9g, %.8g, %.12g\n"%(t*time_scale,temp,(md/time_scale)*mass_correction/1000.0)
  table+="*FLUID INFLATOR, NAME=R71_PUMP, PROPERTY=R71_PUMP_PROP\n"+ref.group(1)+"\n"
  pos=text.upper().find("*STEP")
  if pos<0: raise ValueError("No *STEP")
