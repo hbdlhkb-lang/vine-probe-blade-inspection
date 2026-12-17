@@ -114,14 +114,30 @@ def main():
         ae=max_ratio(hist.get("ALLAE",[]),hist.get("ALLIE",[]))
         energy_missing=(ke is None or ae is None)
         positive=[r for r in rows if r.get("tip_U1_max_signed_mm") is not None and r["tip_U1_max_signed_mm"]>0]
-        pcav=hist.get("PCAV",[]); onset_p=interp(pcav,positive[0]["time_s"])*1000.0 if positive and pcav else None
-        cmass=hist.get("CMASS",[]); mass_change=None
-        if len(cmass)>1 and abs(cmass[0][1])>1e-15: mass_change=(cmass[-1][1]-cmass[0][1])/cmass[0][1]
-        status="FAIL_MISSING_ENERGY_HISTORY" if energy_missing else ("PASS_ENERGY_GATE" if ke<.05 and ae<.05 else "FAIL_ENERGY_GATE")
+        pcav=hist.get("PCAV",[])
+        onset_p=interp(pcav,positive[0]["time_s"])*1000.0 if positive and pcav else None
+        cmass=hist.get("CMASS",[])
+        mass_change=None
+        if len(cmass)>1 and abs(cmass[0][1])>1e-15:
+            mass_change=(cmass[-1][1]-cmass[0][1])/abs(cmass[0][1])
+        cvol=hist.get("CVOL",[])
+        cvol_ok=bool(cvol) and all(v>0 for _,v in cvol)
+        cmass_ok=bool(len(cmass)>1) and all(cmass[i+1][1]>=cmass[i][1]-1e-12 for i in range(len(cmass)-1)) and cmass[-1][1]>cmass[0][1]
+        pcav_start=pcav[0][1] if pcav else None
+        pcav_start_ok=pcav_start is not None and abs(pcav_start-0.101325)<=max(1e-5,0.01*0.101325)
+        gas_history_ok=cvol_ok and cmass_ok and pcav_start_ok
+        if energy_missing:
+            status="FAIL_MISSING_ENERGY_HISTORY"
+        elif not gas_history_ok:
+            status="FAIL_GAS_HISTORY_CHECK"
+        elif ke>=.05 or ae>=.05:
+            status="FAIL_ENERGY_GATE"
+        else:
+            status="PASS_ENERGY_AND_GAS_GATES"
         result={"parameter_version":"v0.3","odb":os.path.basename(path),"frames":len(rows),"status":status,
             "max_ALLKE_ALLIE":ke,"max_ALLAE_ALLIE":ae,
-            "quasi_static_pass":bool(not energy_missing and ke<.05 and ae<.05),
-            "preferred_below_2pct":bool(not energy_missing and ke<.02 and ae<.02),
+            "quasi_static_pass":bool(not energy_missing and gas_history_ok and ke<.05 and ae<.05),
+            "preferred_below_2pct":bool(not energy_missing and gas_history_ok and ke<.02 and ae<.02),
             "energy_missing_means_fail":True,
             "PEEQ_status":"N/A (hyperelastic-only proxy; absence is expected and is not a failure)",
             "CVOL_positive_all_frames":cvol_ok,"CMASS_monotonic_increase":cmass_ok,
@@ -150,6 +166,8 @@ def main():
         print(json.dumps({k:v for k,v in result.items() if k not in ("history","field_rows")},indent=2))
         if energy_missing:
             raise RuntimeError("FAIL: ALLKE/ALLIE or ALLAE/ALLIE history missing; not quasi-static pass")
+        if not gas_history_ok:
+            raise RuntimeError("FAIL: require CVOL>0, monotonically increasing CMASS, and PCAV initial absolute pressure 0.101325 MPa")
         if not gas_history_ok:
             raise RuntimeError("FAIL: require CVOL>0, monotonically increasing CMASS, and PCAV initial absolute pressure 0.101325 MPa")
     finally: odb.close()
