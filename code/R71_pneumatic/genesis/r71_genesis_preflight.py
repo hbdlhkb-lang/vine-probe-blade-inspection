@@ -113,7 +113,11 @@ def hollow_tube_surface(od_m, id_m, length_m, n_axial=N_AXIAL, n_theta=N_THETA):
     # Annular rims close both ends without capping the lumen.
     for i in (0,n_axial-1):
         for j in range(n_theta):
-            faces.extend(((idx(0,i,j),idx(1,i,j),idx(1,i,j+1)),(idx(0,i,j),idx(1,i,j+1),idx(0,i,j+1))))
+            rim=((idx(0,i,j),idx(1,i,j),idx(1,i,j+1)),(idx(0,i,j),idx(1,i,j+1),idx(0,i,j+1)))
+            if i == 0:
+                faces.extend(rim)
+            else:
+                faces.extend(tuple(reversed(face)) for face in rim)
     return np.asarray(verts,dtype=np.float32), np.asarray(faces,dtype=np.int32)
 
 
@@ -155,7 +159,7 @@ def to_numpy(value):
 
 def add_local_blade_walls(gs, scene, station, lower_y, mu):
     half_z=max(abs(float(z)) for z in station["web_z_mm"])/1000.0
-    rigid=gs.materials.Rigid(rho=7850.0, friction=max(0.01,mu), coup_friction=mu, coup_type="ipc_only")
+    rigid=gs.materials.Rigid(rho=7850.0, friction=mu, coup_friction=mu, coup_type="ipc_only")
     scene.add_entity(morph=gs.morphs.Box(pos=(0.15,lower_y-0.001,0.0),
         size=(0.40,0.002,2.0*half_z),fixed=True), material=rigid)
     for zw in station["web_z_mm"]:
@@ -163,39 +167,46 @@ def add_local_blade_walls(gs, scene, station, lower_y, mu):
             size=(0.40,0.20,0.002),fixed=True),material=rigid)
 
 
-def cloth_route(gs, args, params, station, report, x_front):
-    """Build FEM.Cloth mesh; require a supported nodal kinematic update API."""
+def cloth_route(gs, args, params, station, report):
+    """Construct the hollow FEM.Cloth shell and verify Genesis build/step API only.
+
+    The moving eversion front is generated as a separate kinematic OBJ post-process.
+    It is not imposed as a moving boundary condition on the Genesis cloth solver.
+    """
     fem=getattr(getattr(gs.materials,"FEM",None),"Cloth",None)
-    if fem is None: raise RuntimeError("FEM.Cloth unavailable in installed Genesis; FEM primary route unavailable")
+    if fem is None:
+        raise RuntimeError("FEM.Cloth unavailable in installed Genesis; FEM primary route unavailable")
     cloth_kwargs={"E":float(params["film"]["C10_MPa"])*4.0*(1.0+float(params["film"]["nu_contrast"]))*1e6,
         "nu":float(params["film"]["nu_contrast"]),
         "rho":float(params["film"]["density_kg_m3"]),
         "thickness":PROXY_WALL_MM/1000.0,
         "bending_stiffness":1e-5,"friction_mu":args.mu}
-    try: material=fem(**cloth_kwargs)
-    except Exception as exc: raise RuntimeError(f"FEM.Cloth constructor rejected documented R71 arguments: {exc}") from exc
-    tube=params["tube"]; od=float(tube["nominal_diameter_mm"])/1000.0
-    natural_id=float(tube["natural_diameter_mm"])/1000.0
+    try:
+        material=fem(**cloth_kwargs)
+    except Exception as exc:
+        raise RuntimeError(f"FEM.Cloth constructor rejected documented R71 arguments: {exc}") from exc
+    tube=params["tube"]
+    od=float(tube["nominal_diameter_mm"])/1000.0
     proxy_id=max(0.001,od-2.0*PROXY_WALL_MM/1000.0)
     length=max(0.25,min(0.60,float(report["kinematic_front_final_mm"])/1000.0+0.05))
     vertices,faces=hollow_tube_surface(od,proxy_id,length)
     mesh_path=OUT_DIR/"r71_vine_hollow_shell.obj"
     write_obj(mesh_path,vertices,faces)
-    # Mesh morph path is deliberately explicit and checked at runtime.
-    try: morph=gs.morphs.Mesh(file=str(mesh_path))
-    except Exception as exc: raise RuntimeError(f"Genesis Mesh morph rejected hollow OBJ: {exc}") from exc
+    try:
+        morph=gs.morphs.Mesh(file=str(mesh_path))
+    except Exception as exc:
+        raise RuntimeError(f"Genesis Mesh morph rejected hollow OBJ: {exc}") from exc
     entity=report["_scene"].add_entity(morph=morph,material=material)
-    # Fail closed rather than silently claim pressure loading/eversion when no
-    # nodal API exists. Genesis versions expose different soft-entity methods.
-    update_method=next((n for n in ("set_verts_pos",) if callable(getattr(entity,n,None))),None)
-    report["fem_runtime_api"]={"cloth_material":str(type(material)),"mesh_morph":"Mesh(file=OBJ)",
-        "entity_type":str(type(entity)),"available_nodal_update_method":update_method}
-    if update_method is None:
-        raise RuntimeError("FEM.Cloth entity has no recognized nodal position update API; cannot apply moving eversion kinematics")
-    report["fem_runtime_api"]["pressure_load"]="not applied as distributed lumen traction; pressure history drives prescribed kinematic front only"\n    report["fem_runtime_api"]["ipc_required"]="Genesis IPCCouplerOptions plus pyuipc; rigid walls use coup_type=ipc_only"\n    report["fem_runtime_api"]["kinematics"]="set_verts_pos overwrites shell vertex positions at each step; this is prescribed kinematics, not a freely evolving FEM prediction"
-    report["fem_runtime_api"]["status"]="cloth_mesh_constructed_but_pressure_structural_coupling_not_verified"
-    return entity,vertices,faces,mesh_path,update_method
-
+    report["fem_runtime_api"]={
+        "cloth_material":str(type(material)),
+        "mesh_morph":"Mesh(file=OBJ)",
+        "entity_type":str(type(entity)),
+        "set_verts_pos_available":callable(getattr(entity,"set_verts_pos",None)),
+        "pressure_load":"not applied as distributed lumen traction; pressure history only drives a separate kinematic front calculation",
+        "kinematics":"eversion proxy is exported as a separate mapped OBJ; it is not imposed on the Genesis FEM/IPC solver",
+        "status":"cloth_entity_constructed_pending_scene_build_and_single_step"
+    }
+    return entity,vertices,faces,mesh_path
 
 def make_report(params,args,history,front_rows):
     tube=params["tube"]; film=params["film"]; station=params["stations"][args.station]
@@ -217,7 +228,8 @@ def make_report(params,args,history,front_rows):
       "tube_geometry":{"OD_natural_mm":tube["nominal_diameter_mm"],"ID_natural_mm":tube["natural_diameter_mm"],
         "natural_wall_thickness_mm":tube["film_thickness_mm"],"OD_ID_implied_radial_wall_mm":(float(tube["nominal_diameter_mm"])-float(tube["natural_diameter_mm"]))/2.0,"proxy_wall_thickness_mm":PROXY_WALL_MM,
         "proxy_ID_mm":float(tube["nominal_diameter_mm"])-2*PROXY_WALL_MM,
-        "proxy_wall_thickness_reason":"FEM mesh numerical thickness; not the natural 0.12 mm film"},\n      "geometry_consistency_warning":{"OD_radius_mm":float(tube["nominal_diameter_mm"])/2.0,"R_parameter_mm":float(tube["R_mm"]),"lower_skin_Y_mm":-(float(tube["R_mm"])+0.30),"centered_OD_lower_extent_Y_mm":-float(tube["nominal_diameter_mm"])/2.0,"OD_ID_implied_radial_wall_mm":(float(tube["nominal_diameter_mm"])-float(tube["natural_diameter_mm"]))/2.0,"film_thickness_parameter_mm":float(tube["film_thickness_mm"]),"warning":"R71 parameter set is internally inconsistent: OD/2 differs from R_mm, and OD-ID radial thickness differs from film_thickness_mm. Do not silently reconcile; confirm tube datum and wall definition before physical interpretation."},
+        "proxy_wall_thickness_reason":"FEM mesh numerical thickness; not the natural 0.12 mm film"},
+      "geometry_consistency_warning":{"OD_radius_mm":float(tube["nominal_diameter_mm"])/2.0,"R_parameter_mm":float(tube["R_mm"]),"lower_skin_Y_mm":-(float(tube["R_mm"])+0.30),"centered_OD_lower_extent_Y_mm":-float(tube["nominal_diameter_mm"])/2.0,"OD_ID_implied_radial_wall_mm":(float(tube["nominal_diameter_mm"])-float(tube["natural_diameter_mm"]))/2.0,"film_thickness_parameter_mm":float(tube["film_thickness_mm"]),"warning":"R71 parameter set is internally inconsistent: OD/2 differs from R_mm, and OD-ID radial thickness differs from film_thickness_mm. Do not silently reconcile; confirm tube datum and wall definition before physical interpretation."},
       "parameter_mapping_table":[
         {"R71_source":"tube.nominal_diameter_mm","value":tube["nominal_diameter_mm"],"Genesis_use":"outer shell radius"},
         {"R71_source":"tube.natural_diameter_mm","value":tube["natural_diameter_mm"],"Genesis_use":"natural lumen ID"},
@@ -246,7 +258,8 @@ def make_report(params,args,history,front_rows):
       "genesis_non_equivalent_to_abaqus":["FEM.Cloth is a shell/cloth approximation; not the R71 Abaqus continuum/shell model.",
         "Current front law is a one-way pressure-history-to-kinematic-front closure, not two-way fluid-structure coupling.",
         "No verified internal pressure traction is applied to the lumen in this adapter.",
-        "Kinematic inner/outer material-side swap is not a resolved 180-degree fold with finite curvature.",\n        "set_verts_pos prescribes vertex motion each step; the FEM solver is not predicting the eversion trajectory or internal pressure response.",
+        "Kinematic inner/outer material-side swap is not a resolved 180-degree fold with finite curvature.",
+        "set_verts_pos" prescribes vertex motion each step; the FEM solver is not predicting the eversion trajectory or internal pressure response.",
         "Proxy wall thickness is numerically thickened relative to natural 0.12 mm film.",
         "Rigid blade walls and Genesis contact/friction are not Abaqus General Contact/SNEG equivalence.",
         "Time compression does not accelerate a real pump or reproduce physical transient."],
@@ -314,58 +327,56 @@ def main():
         w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(rows)
     report["output_files"]={"progress_csv":str(csv_path),"report_json":str(report_path),"surface_obj":str(obj_path)}
     report["status"]="KINEMATIC_FRONT_READY_GENESIS_NOT_RUN"
+    # Always export the base shell for inspection, even when the geometry gate blocks Genesis.
+    write_obj(obj_path,base_verts,base_faces)
+    report["output_files"]["eversion_proxy_obj"]=str(OUT_DIR/"r71_vine_everted_kinematic_proxy.obj")
     try:
         if args.route=="annular-mpm":
-            raise RuntimeError("Annular MPM fallback is reserved but not implemented in this commit; refusing to substitute a solid emitter stream.")
+            raise RuntimeError("Annular MPM fallback is reserved but not implemented; refusing to substitute a solid emitter stream.")
+        if not report["geometry_gate"]["pass"]:
+            raise RuntimeError("Geometry gate blocked Genesis run: nominal OD=50 mm overlaps the configured lower skin by %.3f mm. Resolve OD/R/lower-skin datum first." % report["geometry_gate"]["clearance_mm"])
+        if front_rows[-1]["x_front_m"] > 0.55:
+            raise RuntimeError("Integrated eversion front exceeds the 0.60 m local shell domain; increase the domain deliberately before running.")
         import genesis as gs
         gs.init(backend=gs.gpu,precision="32",logging_level="warning")
-        station=params["stations"][args.station]
         lower_y=-(float(params["tube"]["R_mm"])+.30)/1000.0
-        half_z=max(abs(float(z)) for z in station["web_z_mm"])/1000.0
-        # Broad domain accommodates the complete local blade cavity.
         scene=gs.Scene(sim_options=gs.options.SimOptions(dt=args.duration_s/args.steps,
           substeps=1,gravity=(0.0,-9.81,0.0)),
           fem_options=gs.options.FEMOptions(),coupler_options=gs.options.IPCCouplerOptions(),show_viewer=args.viewer)
         add_local_blade_walls(gs,scene,station,lower_y,args.mu)
         report["_scene"]=scene
-        entity,verts,faces,mesh_path,method=cloth_route(gs,args,params,station,report,
-          front_rows[-1]["x_front_m"])
+        entity,verts,faces,mesh_path=cloth_route(gs,args,params,station,report)
         scene.build(n_envs=0)
-        natural_ro=float(params["tube"]["nominal_diameter_mm"])/2000.0
-        natural_ri=float(params["tube"]["natural_diameter_mm"])/2000.0
-        proxy_ro=natural_ro; proxy_ri=natural_ro-PROXY_WALL_MM/1000.0
-        mapped_path=OUT_DIR/"r71_vine_everted_kinematic_proxy.obj"
         started=time.perf_counter()
-        for idx,fr in enumerate(front_rows):
-            mapped=kinematic_eversion_map(verts,fr["x_front_m"],natural_ro,natural_ri,proxy_ro,proxy_ri)
-            updater=getattr(entity,method)
-            try: updater(mapped)
-            except Exception as exc: raise RuntimeError(f"FEM nodal kinematic update failed at step {idx+1}: {exc}") from exc
-            scene.step()
-            if (idx+1)%100==0 and time.perf_counter()-started>300.0:
-                raise RuntimeError("FEM route exceeded 300 s runtime budget")
-        write_obj(mapped_path,mapped,faces)
+        scene.step()  # one API smoke-test step; not a time-resolved eversion simulation
         elapsed=time.perf_counter()-started
+        x_final=front_rows[-1]["x_front_m"]
+        mapped=kinematic_eversion_map(verts,x_final,float(params["tube"]["nominal_diameter_mm"])/2000.0,
+            float(params["tube"]["natural_diameter_mm"])/2000.0,
+            float(params["tube"]["nominal_diameter_mm"])/2000.0,
+            float(params["tube"]["nominal_diameter_mm"])/2000.0-PROXY_WALL_MM/1000.0)
+        mapped_path=OUT_DIR/"r71_vine_everted_kinematic_proxy.obj"
+        write_obj(mapped_path,mapped,faces)
         report.pop("_scene",None)
         report["fem_runtime_api"]["terminal_kinematic_mesh"]=str(mapped_path)
-        report["fem_runtime_api"]["entity_update_api_detected"]=method
-        report["fem_runtime_api"]["steps_completed"]=len(front_rows)
+        report["fem_runtime_api"]["genesis_steps_completed"]=1
         report["fem_runtime_api"]["wall_seconds"]=elapsed
-        report["fem_runtime_api"]["target_5min_met"]=elapsed<=300.0
-        report["status"]="FEM_CLOTH_KINEMATIC_PROXY_RUN_COMPLETED" if elapsed<=300.0 else "FEM_CLOTH_KINEMATIC_PROXY_TIMEOUT"
+        report["fem_runtime_api"]["runtime_scope"]="FEM.Cloth construction + scene build + one Genesis step; pressure-driven eversion OBJ is a separate Python post-process"
+        report["status"]="FEM_CLOTH_API_SMOKE_TEST_PASSED_KINEMATIC_PROXY_EXPORTED"
         report["physical_verdict"]="NOT_ASSESSED"
     except Exception as exc:
         report.pop("_scene",None)
-        report["status"]="FEM_ROUTE_UNAVAILABLE_OR_INCOMPLETE"
+        report["status"]="GEOMETRY_GATE_BLOCKED" if not report["geometry_gate"]["pass"] else "FEM_ROUTE_UNAVAILABLE_OR_INCOMPLETE"
         report["fatal_error"]=f"{type(exc).__name__}: {exc}"
         report["physical_verdict"]="NOT_ASSESSED"
         if args.route=="annular-mpm":
             report["fallback_route"]["status"]="explicit_fallback_requested_but_not_implemented"
             report["fallback_route"]["degradation_notice"]="Annular MPM initialization is not implemented in this revision; no solid emitter fallback is permitted."
-        report["fallback_route"]["status"]="not_run"
+        elif report["status"]!="GEOMETRY_GATE_BLOCKED":
+            report["fallback_route"]["status"]="not_run"
     report_path.write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
-    print(json.dumps({k:report.get(k) for k in ("status","physical_verdict","model_class","primary_model_route","fallback_route","fatal_error","time_compression","output_files")},indent=2,ensure_ascii=False))
-    return 0 if report["status"]=="FEM_CLOTH_KINEMATIC_PROXY_RUN_COMPLETED" else 2
+    print(json.dumps({k:report.get(k) for k in ("status","physical_verdict","model_class","primary_model_route","geometry_gate","fallback_route","fatal_error","time_compression","output_files")},indent=2,ensure_ascii=False))
+    return 0 if report["status"]=="FEM_CLOTH_API_SMOKE_TEST_PASSED_KINEMATIC_PROXY_EXPORTED" else 2
 
 
 if __name__=="__main__":
