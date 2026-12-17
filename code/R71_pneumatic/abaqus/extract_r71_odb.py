@@ -77,6 +77,8 @@ def main():
         "first_positive_tip_time_s":first_positive["time_s"] if first_positive else None,
         "onset_pressure_kPa_gauge":onset_p,
         "CMASS_fractional_change":mass_change,
+        "CMASS_fractional_change_is_gas_inflow_not_mass_scaling":True,
+        "mass_scaling_added_mass":"not applied by generator; verify .sta/.msg",
         "history":hist,
         "field_rows":rows
     }
