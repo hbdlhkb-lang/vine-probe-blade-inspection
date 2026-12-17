@@ -88,12 +88,12 @@ def main() -> int:
         with GAS.open("r", newline="", encoding="utf-8-sig") as stream:
             reader = csv.DictReader(stream)
             missing = required_columns.difference(reader.fieldnames or [])
-            times = []
-            for row in reader:
-                times.append(float(row["time_s"]))
+            times = [float(row["time_s"]) for row in reader] if not missing else []
         valid = not missing and len(times) >= 2 and times[0] <= 1e-9 and times[-1] >= 20.69
         valid = valid and all(b > a for a, b in zip(times, times[1:]))
         print(("PASS" if valid else "FAIL") + f"  gas CSV schema/time history ({len(times)} rows)")
+        if missing:
+            print("FAIL  gas CSV missing columns:", ", ".join(sorted(missing)))
         if not valid:
             errors.append("gas CSV schema or time history")
     else:
