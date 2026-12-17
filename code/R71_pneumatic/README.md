@@ -52,7 +52,8 @@ max(ALLAE/ALLIE)<5% (preferably both <1–2%); mass-scaling added mass must rema
    python plot_r71_results.py --gas openmodelica/R71_gas_boundary.csv --fields abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_fields.csv --post abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_post.json
 
 4. Elastic sensitivity:
-   From work_18m_m2.0, generate the E=208 MPa, nu=0.45 comparison family:
+   cd abaqus/work_18m_m2.0
+   Generate the E=208 MPa, nu=0.45 comparison family:
    python ../patch_r70_deck.py --inp F3Full360Fluid.inp --gas-csv ../../openmodelica/R71_gas_boundary.csv --station 18m --elastic-contrast --nu 0.45
    This creates five friction decks; inspect them before running.
 
