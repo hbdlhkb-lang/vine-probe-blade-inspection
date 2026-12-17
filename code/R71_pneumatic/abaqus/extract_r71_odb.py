@@ -89,6 +89,10 @@ def main():
                 pv=fo["PEEQ"].getSubset(region=all_membrane).values if all_membrane is not None else fo["PEEQ"].values
                 q=[float(v.data) for v in pv]
                 row["PEEQ_max"]=max(q) if q else None
+                row["PEEQ_status"]="N/A (hyperelastic-only proxy; no plastic strain expected)" if not q else "available but not constitutive acceptance metric"
+            else:
+                row["PEEQ_max"]=None
+                row["PEEQ_status"]="N/A (hyperelastic-only proxy; no plastic strain expected)"
             if "CPRESS" in fo:
                 q=[float(v.data) for v in fo["CPRESS"].values]
                 row["CPRESS_max_MPa"]=max(q) if q else None
@@ -119,6 +123,10 @@ def main():
             "quasi_static_pass":bool(not energy_missing and ke<.05 and ae<.05),
             "preferred_below_2pct":bool(not energy_missing and ke<.02 and ae<.02),
             "energy_missing_means_fail":True,
+            "PEEQ_status":"N/A (hyperelastic-only proxy; absence is expected and is not a failure)",
+            "CVOL_positive_all_frames":cvol_ok,"CMASS_monotonic_increase":cmass_ok,
+            "PCAV_initial_absolute_MPa":pcav_start,"PCAV_starts_at_ambient_0.101325MPa":pcav_start_ok,
+            "gas_history_gate_pass":gas_history_ok,
             "tip_progression_mm":positive[-1]["tip_U1_max_signed_mm"] if positive else 0.0,
             "first_positive_tip_time_s":positive[0]["time_s"] if positive else None,
             "onset_pressure_kPa_gauge":onset_p,"CMASS_fractional_change":mass_change,
@@ -142,5 +150,7 @@ def main():
         print(json.dumps({k:v for k,v in result.items() if k not in ("history","field_rows")},indent=2))
         if energy_missing:
             raise RuntimeError("FAIL: ALLKE/ALLIE or ALLAE/ALLIE history missing; not quasi-static pass")
+        if not gas_history_ok:
+            raise RuntimeError("FAIL: require CVOL>0, monotonically increasing CMASS, and PCAV initial absolute pressure 0.101325 MPa")
     finally: odb.close()
 if __name__=="__main__": main()
