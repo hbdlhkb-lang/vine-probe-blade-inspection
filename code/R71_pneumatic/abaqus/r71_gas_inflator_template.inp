@@ -18,7 +18,7 @@ CAVITY_RP, 20.0
 
 **
 ** 3D cavity: retain the required blank data line after *FLUID CAVITY.
-** Data columns: inflation_time_s, inlet_temperature_K, mass_flow_tonne_per_s.
+** Data columns: inflation_time_s, inlet_temperature_degC, mass_flow_tonne_per_s; 20.0 degC = 293.15 K.
 ** Actual time-series rows are inserted from OpenModelica CSV by patch_r70_deck.py.
 *FLUID INFLATOR PROPERTY, NAME=R71_PUMP_PROP, TYPE=TEMPERATURE AND MASS
 0.0, 20.0, 0.0
