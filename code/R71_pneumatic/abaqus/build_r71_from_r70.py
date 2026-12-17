@@ -34,13 +34,13 @@ def main():
     return t,208.0,0.35,rho
 '''
  src=src[:i]+mat+src[j:]
- src=src.replace("wall_y = -(R + gap)","wall_y = -100000.0  # R71 replaces legacy plate with real station walls")
+ src=src.replace("wall_y = -(R + gap)","wall_y = -100000.0  # R71 replaces legacy plate with real station walls")\n src=src.replace("USE_HYPERELASTIC = False","USE_HYPERELASTIC = True")
  src=src.replace("job.submit()\n    job.waitForCompletion()","job.writeInput(consistencyChecking=OFF)  # R71 export only")
  r70copy=os.path.join(work,"f3_eversion_full360_fluidcavity.py")
  with open(r70copy,"w",encoding="utf-8") as f: f.write(src)
  old=os.getcwd()
  try:
-  os.chdir(work); ns={"__name__":"__main__","__file__":r70copy}; exec(compile(src,r70copy,"exec"),ns,ns)
+  os.chdir(work); ns={"__name__":"__main__","__file__":r70copy}; sys.argv.append("--fe"); exec(compile(src,r70copy,"exec"),ns,ns)
  finally: os.chdir(old)
  candidates=[os.path.join(work,x) for x in os.listdir(work) if x.lower().endswith(".inp")]
  if len(candidates)!=1: raise RuntimeError("Expected one CAE-exported INP, found %s"%candidates)
