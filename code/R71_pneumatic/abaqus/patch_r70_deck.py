@@ -107,11 +107,12 @@ def gas_patch(text,rows,temp_k=293.15,explicit_duration_s=3.0):
     else:
         pos=text.upper().find("*MATERIAL")
         if pos<0: raise ValueError("No model-data insertion point for physical constants")
-        text=text[:pos]+"*PHYSICAL CONSTANTS, UNIVERSAL GAS CONSTANT=8314., ABSOLUTE ZERO=0.\n"+text[pos:]
+        text=text[:pos]+"*PHYSICAL CONSTANTS, UNIVERSAL GAS CONSTANT=8314., ABSOLUTE ZERO=-273.15\n"+text[pos:]
     text=strip_competing_pressure(text)
     text=re.sub(r"(?ims)^\*INITIAL CONDITIONS, TYPE=(?:FLUID PRESSURE|TEMPERATURE)[^\n]*\n.*?(?=^\*|\Z)","",text)
     refname=ref.group(1)
-    # Abaqus temperature scale is Celsius here: ABSOLUTE ZERO=-273.15; Modelica CSV remains Kelvin.\n    temp_c=temp_k-273.15\n    initial="*INITIAL CONDITIONS, TYPE=FLUID PRESSURE\\n"+refname+"\\n0.0\\n*INITIAL CONDITIONS, TYPE=TEMPERATURE\\n"+refname+"\\n"+str(temp_c)+"\\n"
+    # Abaqus temperature scale is Celsius here; Modelica CSV remains Kelvin.
+    temp_c=temp_k-273.15\n    initial="*INITIAL CONDITIONS, TYPE=FLUID PRESSURE\\n"+refname+"\\n0.0\\n*INITIAL CONDITIONS, TYPE=TEMPERATURE\\n"+refname+"\\n"+str(temp_c)+"\\n"
     table="*FLUID INFLATOR PROPERTY, NAME=R71_PUMP_PROP, TYPE=TEMPERATURE AND MASS\n"
     fe_duration=float(explicit_duration_s); ramp_duration=min(0.003,fe_duration*0.01); source_duration=rows[-1][0]\n    if fe_duration<=0 or ramp_duration<=0: raise ValueError("Explicit duration must be positive")
     time_scale=fe_duration/source_duration
