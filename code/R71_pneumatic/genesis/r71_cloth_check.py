@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static and optional local Genesis 1.6 API audit for R71 U-fold proxy."""
+"""Static and optional local Genesis 1.6 API audit for the conservative R71 shell fallback."""
 from __future__ import annotations
 import argparse
 import ast
@@ -14,43 +14,54 @@ FORBIDDEN = ("np." + "clip(", ".add_emitter(", ".emit(")
 
 def static_check():
     src = MAIN.read_text(encoding="utf-8")
-    errors, passed = [], []
-    for label, content in (("main", src), ("checker", Path(__file__).read_text(encoding="utf-8"))):
+    checker_src = Path(__file__).read_text(encoding="utf-8")
+    passed, errors = [], []
+    for label, content in (("main", src), ("checker", checker_src)):
         try:
             ast.parse(content)
             passed.append(label + " syntax parses")
         except SyntaxError as exc:
             errors.append(label + " syntax error: " + str(exc))
     for token in FORBIDDEN:
-        if token in src:
-            errors.append("forbidden token found: " + token)
-        else:
-            passed.append("forbidden token absent: " + token)
+        (errors if token in src else passed).append(
+            ("forbidden token found: " if token in src else "forbidden token absent: ") + token
+        )
     required = (
         "coupler_options=", "gs.options.IPCCouplerOptions(",
+        "enable_rigid_rigid_contact=False", "enable_rigid_ground_contact=False",
         "gs.materials.FEM.Cloth(", "stable_neohookean",
         "set_vertex_constraints", "update_constraint_targets",
-        "BatchRenderer", "gravity=(0.0,-9.81,0.0)",
-        "detach()", "cpu()", "numpy()",
-        "R71_gas_boundary.csv", "pressure_to_speed_gain_m_per_s_Pa",
-        "KINEMATIC_U_FOLD_PROXY_WITH_IPC_STEPS",
-        "not_claimable", "contact_count",
+        "scene.build(n_envs=0)", "scene.step()",
+        "gravity=(0.0, -9.81, 0.0)", "detach()", "cpu()", "numpy()",
+        "R71_gas_boundary.csv", "SINGLE_CYLINDER_FEM_CLOTH_IPC_STEPS_COMPLETED",
+        "fold_constraints_accepted", "anchor_constraints_accepted",
+        "skin_web_seam_clearance_m", "not_claimable",
     )
     for token in required:
-        if token in src:
-            passed.append("required marker: " + token)
-        else:
-            errors.append("missing required marker: " + token)
+        (passed if token in src else errors).append(
+            ("required marker: " if token in src else "missing required marker: ") + token
+        )
     if "ipc_coupler_options=" in src:
         errors.append("wrong Scene argument ipc_coupler_options found")
     else:
         passed.append("legacy ipc_coupler_options spelling absent")
     if "np.clip(" in src:
         errors.append("np.clip stability clamp found")
-    if "solver-emergent eversion" not in src or "pressure traction" not in src:
-        errors.append("limitations do not explicitly reject full physical eversion claims")
+    if "fold_constraints_accepted\": False" not in src:
+        errors.append("degraded fallback must report fold_constraints_accepted=false")
     else:
-        passed.append("full-physics/pressure-traction limitations declared")
+        passed.append("fallback does not claim U-fold constraints accepted")
+    if "pressure_used_as_load\": False" not in src:
+        errors.append("fallback must explicitly report pressure is not applied as a load")
+    else:
+        passed.append("pressure load limitation declared")
+    # Ensure the build gate appears before the integration loop in the active runner.
+    build_at = src.find("scene.build(n_envs=0)", src.find("def main_u_fold"))
+    loop_at = src.find("for k in range(args.steps)", src.find("def main_u_fold"))
+    if build_at >= 0 and loop_at > build_at:
+        passed.append("scene.build precedes the requested step loop")
+    else:
+        errors.append("scene.build/step-loop ordering is invalid")
     params = json.loads(PARAMS.read_text(encoding="utf-8"))
     expected = {
         ("tube","R_mm"):24.25, ("tube","film_thickness_mm"):0.12,
@@ -60,14 +71,13 @@ def static_check():
         ("pressure","working_absolute_kPa"):115.115,
     }
     for (section,key), value in expected.items():
-        if params[section][key] == value:
-            passed.append(f"frozen parameter {section}.{key}")
-        else:
-            errors.append(f"frozen parameter changed: {section}.{key}")
+        (passed if params[section][key] == value else errors).append(
+            f"frozen parameter {section}.{key}"
+        )
     return passed, errors
 
 def runtime_check():
-    errors, passed = [], []
+    passed, errors = [], []
     try:
         import genesis as gs
     except Exception as exc:
@@ -84,14 +94,21 @@ def runtime_check():
     if opts is None:
         errors.append("IPCCouplerOptions missing")
     else:
-        passed.append("IPCCouplerOptions signature " + str(inspect.signature(opts)))
-    for name in ("set_vertex_constraints","update_constraint_targets","get_verts_pos","set_verts_pos"):
         try:
-            from genesis.engine.entities.fem_entity import FEMEntity
-            ok = callable(getattr(FEMEntity,name,None))
+            fields = set(getattr(opts(), "model_fields", {}))
         except Exception:
-            ok = False
-        (passed if ok else errors).append("FEMEntity method " + name)
+            fields = set()
+        for key in ("enable_rigid_rigid_contact","enable_rigid_ground_contact"):
+            (passed if key in fields else errors).append("IPCCouplerOptions field " + key)
+        passed.append("IPCCouplerOptions signature " + str(inspect.signature(opts)))
+    try:
+        from genesis.engine.entities.fem_entity import FEMEntity
+        for name in ("set_vertex_constraints","update_constraint_targets","get_verts_pos"):
+            (passed if callable(getattr(FEMEntity,name,None)) else errors).append(
+                "FEMEntity method " + name
+            )
+    except Exception as exc:
+        errors.append("FEMEntity import failed: " + str(exc))
     for label, ok in (
         ("BatchRenderer",hasattr(gs.renderers,"BatchRenderer")),
         ("Mesh morph",hasattr(gs.morphs,"Mesh")),
@@ -115,14 +132,15 @@ def main():
     args = ap.parse_args()
     passed, errors = static_check()
     if args.require_genesis:
-        p,e = runtime_check()
-        passed.extend(p); errors.extend(e)
+        p, e = runtime_check()
+        passed.extend(p)
+        errors.extend(e)
     for item in passed:
         print("PASS  " + item)
     for item in errors:
         print("FAIL  " + item)
     print(f"\nSELF-CHECK: {len(passed)} passed, {len(errors)} failed")
-    print("NOTE: static/API checks do not certify dynamic eversion or physical validity.")
+    print("NOTE: static/API checks do not certify a successful scene.build or dynamic eversion.")
     return 1 if errors else 0
 
 if __name__ == "__main__":
