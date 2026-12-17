@@ -85,9 +85,10 @@ def gas_patch(text,rows,temp_k=293.15,explicit_duration_s=3.0):
     surf=re.search(r"SURFACE\s*=\s*([^,\s]+)",line,re.I)
     ref=re.search(r"REF NODE\s*=\s*([^,\s]+)",line,re.I)
     if not surf or not ref: raise ValueError("Cavity line missing SURFACE/REF NODE: "+line)
-    cav="*FLUID CAVITY, NAME=R71_AIR_CAVITY, BEHAVIOR=R71_IDEAL_AIR, REF NODE=%s, SURFACE=%s, AMBIENT PRESSURE=0.101325, CHECK NORMALS=YES"%(ref.group(1),surf.group(1))
+    refname=ref.group(1); surfname=surf.group(1)
+    cav="*FLUID CAVITY, NAME=R71_AIR_CAVITY, BEHAVIOR=R71_IDEAL_AIR, REF NODE=%s, SURFACE=%s, AMBIENT PRESSURE=0.101325, CHECK NORMALS=YES"%(refname,surfname)
     text=text[:m.start()]+cav+text[m.end():]
-    # A 3D *FLUID CAVITY with BEHAVIOR requires an empty data line.
+    # 3D fluid-cavity behavior form requires an empty data line.
     tail=text[m.end():]
     if tail.startswith("\n"):
         first=tail[1:].split("\n",1)[0]
@@ -100,44 +101,57 @@ def gas_patch(text,rows,temp_k=293.15,explicit_duration_s=3.0):
         text=text[:m.end()]+"\n\n"+tail
     text=re.sub(r"(?ims)^\*FLUID BEHAVIOR\b.*?(?=^\*FLUID CAVITY\b|^\*STEP\b|\Z)","",text)
     pos=text.upper().find("*FLUID CAVITY")
-    # Abaqus syntax: FLUID BEHAVIOR has NAME only; MOLECULAR WEIGHT defines ideal-gas behavior.
     text=text[:pos]+"*FLUID BEHAVIOR, NAME=R71_IDEAL_AIR\n*MOLECULAR WEIGHT\n2.897e-5\n"+text[pos:]
+    pc="*PHYSICAL CONSTANTS, UNIVERSAL GAS CONSTANT=8314., ABSOLUTE ZERO=-273.15"
     if re.search(r"(?im)^\*PHYSICAL CONSTANTS",text):
-        text=re.sub(r"(?im)^\*PHYSICAL CONSTANTS[^\n]*$","*PHYSICAL CONSTANTS, UNIVERSAL GAS CONSTANT=8314., ABSOLUTE ZERO=-273.15",text,count=1)
+        text=re.sub(r"(?im)^\*PHYSICAL CONSTANTS[^\n]*$",pc,text,count=1)
     else:
         pos=text.upper().find("*MATERIAL")
         if pos<0: raise ValueError("No model-data insertion point for physical constants")
-        text=text[:pos]+"*PHYSICAL CONSTANTS, UNIVERSAL GAS CONSTANT=8314., ABSOLUTE ZERO=-273.15\n"+text[pos:]
+        text=text[:pos]+pc+"\n"+text[pos:]
     text=strip_competing_pressure(text)
     text=re.sub(r"(?ims)^\*INITIAL CONDITIONS, TYPE=(?:FLUID PRESSURE|TEMPERATURE)[^\n]*\n.*?(?=^\*|\Z)","",text)
-    refname=ref.group(1)
-    # Abaqus temperature scale is Celsius here; Modelica CSV remains Kelvin.
-    temp_c=temp_k-273.15\n    initial="*INITIAL CONDITIONS, TYPE=FLUID PRESSURE\\n"+refname+"\\n0.0\\n*INITIAL CONDITIONS, TYPE=TEMPERATURE\\n"+refname+"\\n"+str(temp_c)+"\\n"
-    table="*FLUID INFLATOR PROPERTY, NAME=R71_PUMP_PROP, TYPE=TEMPERATURE AND MASS\n"
-    fe_duration=float(explicit_duration_s); ramp_duration=min(0.003,fe_duration*0.01); source_duration=rows[-1][0]\n    if fe_duration<=0 or ramp_duration<=0: raise ValueError("Explicit duration must be positive")
+    # Modelica remains Kelvin. Abaqus temperature input is Celsius with ABSOLUTE ZERO=-273.15.
+    temp_c=float(temp_k)-273.15
+    initial=("*INITIAL CONDITIONS, TYPE=FLUID PRESSURE\n%s, 0.0\n"
+             "*INITIAL CONDITIONS, TYPE=TEMPERATURE\n%s, %.8g\n")%(refname,refname,temp_c)
+    fe_duration=float(explicit_duration_s)
+    if fe_duration<=0: raise ValueError("Explicit duration must be positive")
+    ramp_duration=min(0.003,fe_duration*0.01)
+    source_duration=rows[-1][0]
     time_scale=fe_duration/source_duration
+    acceleration_factor=1.0/time_scale
     mass_correction=ramp_mass_correction(rows,time_scale,ramp_duration)
+    table="*FLUID INFLATOR PROPERTY, NAME=R71_PUMP_PROP, TYPE=TEMPERATURE AND MASS\n"
     for t,md_kg,md_tonne,pa,pg in rows:
-        # Source mdot is kg/s; Abaqus N-mm-tonne-s requires tonne/s.
-        mdot_explicit=(md_tonne/time_scale)*mass_correction
-        table+="%.9g, %.8g, %.12g\n"%(t*time_scale,temp,mdot_explicit)
+        mdot_explicit=(md_tonne*acceleration_factor)*mass_correction
+        table+="%.9g, %.8g, %.12g\n"%(t*time_scale,temp_c,mdot_explicit)
     table+="*FLUID INFLATOR, NAME=R71_PUMP, PROPERTY=R71_PUMP_PROP\n"+refname+"\n"
     pos=text.upper().find("*STEP")
     if pos<0: raise ValueError("No *STEP")
-    amp="*AMPLITUDE, NAME=R71_SMOOTH_MASS, DEFINITION=SMOOTH STEP\n0.0, 0.0, 0.003, 1.0, 0.3, 1.0\n"
+    amp=("*AMPLITUDE, NAME=R71_SMOOTH_MASS, DEFINITION=SMOOTH STEP\n"
+         "0.0, 0.0, %.9g, 1.0, %.9g, 1.0\n")%(ramp_duration,fe_duration)
     text=text[:pos]+initial+table+amp+text[pos:]
     sm=re.search(r"(?im)^\*STEP[^\n]*$",text)
     if not sm: raise ValueError("Cannot locate first *STEP")
     text=text[:sm.end()]+"\n*FLUID INFLATOR ACTIVATION, MASS FLOW AMPLITUDE=R71_SMOOTH_MASS\nR71_PUMP\n"+text[sm.end():]
-    out="\n*OUTPUT, FIELD, NUMBER INTERVAL=40\n*NODE OUTPUT\nU\n*ELEMENT OUTPUT\nS, LE, PEEQ\n*CONTACT OUTPUT\nCPRESS, CDISP\n*OUTPUT, HISTORY, FREQUENCY=1\n*NODE OUTPUT, NSET="+refname+"\nPCAV, CVOL, CTEMP, CMASS, MINFL\n*ENERGY OUTPUT\nALLIE, ALLAE, ALLKE, ALLWK\n"
+    out=("\n*OUTPUT, FIELD, NUMBER INTERVAL=40\n*NODE OUTPUT\nU\n"
+         "*ELEMENT OUTPUT\nS, LE, PEEQ\n*CONTACT OUTPUT\nCPRESS, CDISP\n"
+         "*OUTPUT, HISTORY, FREQUENCY=1\n*NODE OUTPUT, NSET="+refname+"\n"
+         "PCAV, CVOL, CTEMP, CMASS, MINFL\n*ENERGY OUTPUT\nALLIE, ALLAE, ALLKE, ALLWK\n")
     end=text.upper().find("*END STEP")
     if end<0: raise ValueError("No *END STEP")
     text=text[:end]+out+text[end:]
-    if "CHECK NORMALS=YES" not in cav or "REF NODE="+refname not in cav or "SURFACE="+surf.group(1) not in cav:
+    if "CHECK NORMALS=YES" not in cav or "REF NODE="+refname not in cav or "SURFACE="+surfname not in cav:
         raise ValueError("Cavity reference/surface/normal check failed")
     if len(re.findall(r"(?im)^\*FLUID INFLATOR,",text))!=1:
         raise ValueError("Expected exactly one fluid inflator")
+    if re.search(r"(?im)^\*FLUID (?:PRESSURE|FLUX)\b",text):
+        raise ValueError("Competing pressure/flux keyword remains")
+    if re.search(r"(?im)^\*PHYSICAL CONSTANTS[^\n]*ABSOLUTE ZERO=0(?:\.0*)?(?:,|$)",text):
+        raise ValueError("Kelvin/Celsius absolute-zero convention mismatch")
     return text
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--inp",required=True); p.add_argument("--gas-csv",required=True)
