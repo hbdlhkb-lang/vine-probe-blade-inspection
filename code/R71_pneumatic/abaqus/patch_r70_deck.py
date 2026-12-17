@@ -36,18 +36,20 @@ def gas_patch(text,rows,temp=293.15):
   if pos<0: raise ValueError("No model-data insertion point for physical constants")
   text=text[:pos]+"*PHYSICAL CONSTANTS, UNIVERSAL GAS CONSTANT=8314., ABSOLUTE ZERO=0.\n"+text[pos:]
  text=re.sub(r"(?ims)^\*FLUID PRESSURE[^\n]*\n.*?(?=^\*|\Z)","",text)
- text=re.sub(r"(?im)^CAVITY_RP\s*,\s*8\s*,\s*8\s*,[^\n]*\n","",text)
+ refname=ref.group(1)
+ text=re.sub(r"(?im)^"+re.escape(refname)+r"\s*,\s*8\s*,\s*8\s*,[^\n]*\n","",text)
+ initial="*INITIAL CONDITIONS, TYPE=FLUID PRESSURE\n"+refname+"\n0.0\n*INITIAL CONDITIONS, TYPE=TEMPERATURE\n"+refname+"\n"+str(temp)+"\n"
  table="*FLUID INFLATOR PROPERTY, NAME=R71_PUMP_PROP, TYPE=TEMPERATURE AND MASS\n"
  for t,md in rows: table+="%.9g, %.8g, %.12g\n"%(t,temp,md/1000.0)
  table+="*FLUID INFLATOR, NAME=R71_PUMP, PROPERTY=R71_PUMP_PROP\n"+ref.group(1)+"\n"
  pos=text.upper().find("*STEP")
  if pos<0: raise ValueError("No *STEP")
  amp="*AMPLITUDE, NAME=R71_SMOOTH_MASS, DEFINITION=SMOOTH STEP\n0.0, 0.0, 0.3, 1.0, 20.7, 1.0\n"
- text=text[:pos]+table+amp+text[pos:]
+ text=text[:pos]+initial+table+amp+text[pos:]
  sm=re.search(r"(?im)^\*STEP[^\n]*$",text)
  if not sm: raise ValueError("Cannot locate first *STEP")
  text=text[:sm.end()]+"\n*FLUID INFLATOR ACTIVATION, MASS FLOW AMPLITUDE=R71_SMOOTH_MASS\nR71_PUMP\n"+text[sm.end():]
- out="\n*OUTPUT, FIELD, NUMBER INTERVAL=40\n*NODE OUTPUT\nU\n*ELEMENT OUTPUT\nS, LE, PEEQ\n*CONTACT OUTPUT\nCPRESS, CDISP\n*OUTPUT, HISTORY, FREQUENCY=1\n*ENERGY OUTPUT\nALLIE, ALLAE, ALLKE, ALLWK\n"
+ out="\n*OUTPUT, FIELD, NUMBER INTERVAL=40\n*NODE OUTPUT\nU\n*ELEMENT OUTPUT\nS, LE, PEEQ\n*CONTACT OUTPUT\nCPRESS, CDISP\n*OUTPUT, HISTORY, FREQUENCY=1\n*NODE OUTPUT, NSET="+refname+"\nPCAV, CVOL, CTEMP, CMASS, MINFL\n*ENERGY OUTPUT\nALLIE, ALLAE, ALLKE, ALLWK\n"
  end=text.upper().find("*END STEP")
  if end<0: raise ValueError("No *END STEP")
  return text[:end]+out+text[end:]
