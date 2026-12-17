@@ -43,7 +43,7 @@ def gas_patch(text,rows,temp=293.15):
  if pos<0: raise ValueError("No *STEP")
  text=text[:pos]+table+text[pos:]
  sm=re.search(r"(?im)^\*STEP[^\n]*$",text)
- text=text[:sm.end()]+"\n*FLUID INFLATOR ACTIVATION\nR71_PUMP\n"+text[sm.end():]
+ text=text[:pos]+table+"*AMPLITUDE, NAME=R71_SMOOTH_MASS, DEFINITION=SMOOTH STEP\n0.0, 0.0, 0.3, 1.0, 20.7, 1.0\n"+text[pos:]\n sm=re.search(r"(?im)^\\*STEP[^\\n]*$",text)\n text=text[:sm.end()]+"\n*FLUID INFLATOR ACTIVATION, MASS FLOW AMPLITUDE=R71_SMOOTH_MASS\nR71_PUMP\n"+text[sm.end():]
  out="\n*OUTPUT, FIELD, NUMBER INTERVAL=40\n*NODE OUTPUT\nU\n*ELEMENT OUTPUT\nS, LE, PEEQ\n*CONTACT OUTPUT\nCPRESS, CDISP\n*OUTPUT, HISTORY, FREQUENCY=1\n*ENERGY OUTPUT\nALLIE, ALLAE, ALLKE, ALLWK\n"
  end=text.upper().find("*END STEP")
  if end<0: raise ValueError("No *END STEP")
@@ -59,9 +59,9 @@ def main():
  subprocess.check_call([sys.executable,wallgen,"--station",a.station,"--length-mm",str(a.length_mm),"--mesh-mm",str(a.wall_mesh_mm),"--out",wallout])
  wall=open(wallout,"r").read(); pos=base.upper().find("*END ASSEMBLY")
  if pos<0: raise ValueError("No *END ASSEMBLY")
- base=base[:pos]+wall+"\n"+base[pos:]
+ base=base[:pos]+wall+"\n*SHELL SECTION, ELSET=R71_ALL_WALLS, MATERIAL=R71_RIGID_WALL\n5.0\n"+base[pos:]
  # Section/material definitions must precede assembly-level wall nodes/elements.
- rigid="*MATERIAL, NAME=R71_RIGID_WALL\n*DENSITY\n7.85e-9\n*ELASTIC\n210000., 0.3\n*SHELL SECTION, ELSET=R71_ALL_WALLS, MATERIAL=R71_RIGID_WALL\n5.0\n"
+ rigid="*MATERIAL, NAME=R71_RIGID_WALL\n*DENSITY\n7.85e-9\n*ELASTIC\n210000., 0.3\n"
  pos=base.upper().find("*ASSEMBLY")
  base=base[:pos]+rigid+base[pos:]
  base=gas_patch(base,rows)
