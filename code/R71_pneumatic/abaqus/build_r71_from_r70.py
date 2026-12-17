@@ -11,6 +11,7 @@ def main():
     ap.add_argument("--station",choices=("18m","50m"),required=True)
     ap.add_argument("--mesh",type=float,choices=(2.0,4.0),default=2.0)
     ap.add_argument("--gas-csv",default=os.path.join(HERE,"..","openmodelica","R71_gas_boundary.csv"))
+    ap.add_argument("--duration-s",type=float,choices=(0.3,1.0,3.0),default=3.0)
     a,_=ap.parse_known_args([x for x in sys.argv[1:] if x!="--"])
     work=os.path.join(HERE,"work_"+a.station+"_m%.1f"%a.mesh)
     if not os.path.isdir(work): os.makedirs(work)
@@ -28,7 +29,9 @@ def main():
     p["geometry"].update({"fold_segment_mm":300.,"inner_tail_short_mm":90.,
                           "scope":"300 mm local verification segment only; no 1 m claim"})
     p["geometry"].pop("L_target_m",None)
-    p["solver"].update({"full360_mesh_mm":a.mesh,"full360_T_load_s":0.3,"wall_mesh_mm":20.})
+    p["solver"].update({"full360_mesh_mm":a.mesh,"full360_T_load_s":a.duration_s,"wall_mesh_mm":20.})
+    p["solver"]["duration_sensitivity_s"]=[0.3,1.0,3.0]
+    p["solver"]["time_mapping_note"]="Numerical time mapping only; not physical pump flow. Compare all three durations and pass energy gates."
     p["pressure"]["p_set_kPa"]=13.79
     with open(os.path.join(work,"v1_params.json"),"w",encoding="utf-8") as f: json.dump(p,f,indent=2)
     i=src.index("def _define_material(m, P):"); j=src.index("\ndef _build_and_run():",i)
@@ -97,10 +100,12 @@ def main():
     if not os.path.isfile(a.gas_csv):
         raise RuntimeError("Run OpenModelica and export R71_gas_boundary.csv first: "+a.gas_csv)
     patch=os.path.join(HERE,"patch_r70_deck.py")
-    subprocess.check_call([sys.executable,patch,"--inp",cae_inp,"--gas-csv",a.gas_csv,"--station",a.station],cwd=work)
+    subprocess.check_call([sys.executable,patch,"--inp",cae_inp,"--gas-csv",a.gas_csv,"--station",a.station,"--explicit-duration-s",str(a.duration_s)],cwd=work)
     for mu in (0,.2,.3,.4,.8):
-        deck=os.path.join(work,"R71_%s_mu%.2f.inp"%(a.station,mu))
+        deck=os.path.join(work,"R71_%s_T%.2fs_mu%.2f.inp"%(a.station,a.duration_s,mu))
         if not os.path.isfile(deck) or os.path.getsize(deck)==0:
             raise RuntimeError("Expected patched deck missing/empty: "+deck)
-    print("Five decks generated only; no Abaqus/Explicit job submitted. Inspect before solving.")
+    orientation={"station":a.station,"coordinate_map":"X=axial, Y=blade height, Z=blade width","tube_center_Y_mm":0.0,"tube_bottom_Y_mm":-24.25,"lower_skin_Y_mm":-24.55,"nominal_gap_mm":0.30,"gravity_vector_direction":"-Y","web_planes_Z_mm":{"18m":[-269.5,269.5],"50m":[-274.6,274.6]},"explicit_duration_s":a.duration_s,"source_history_s":20.7,"time_mapping_factor":20.7/a.duration_s,"time_mapping_is_numerical_not_physical_pump_curve":True}
+    with open(os.path.join(work,"R71_initial_assembly_check.json"),"w") as f: json.dump(orientation,f,indent=2)
+    print("Five decks generated only; no solver submitted. Assembly convention: tube bottom Y=-24.25 mm, lower skin Y=-24.55 mm, g=-Y; see R71_initial_assembly_check.json.")
 if __name__=="__main__": main()
