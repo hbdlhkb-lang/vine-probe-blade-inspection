@@ -22,16 +22,20 @@ def main():
     if "len(face_sequences) != 4" not in src or src.count('("Cavity')<4:
         raise RuntimeError("R70 cavity face-selection structure changed; re-audit before adapting")
     p["meta"]["version"]="R71-v0.3"
+    p["coordinate_map"]="X=axial, Y=blade height, Z=blade width; lower skin Y=-(R+gap), webs at Z=+/-half_width; gravity is -Y."
     p["film"].update({"thickness_mm":.12,"density_g_cm3":1.417,"E_MPa":208.,"nu":.35,
                       "C10_MPa":50.3,"D10_per_MPa":0.0,"model":"Neo-Hookean isotropic effective proxy"})
     p["constitutive"]={"type":"Neo-Hookean hyperelastic only","plastic":False,
                        "sigma_y_MPa":None,"C10_MPa":50.3,"D10_per_MPa":0.0}
     p["geometry"].update({"fold_segment_mm":300.,"inner_tail_short_mm":90.,
-                          "scope":"300 mm local verification segment only; no 1 m claim"})
+                          "scope":"300 mm local verification segment only; no 1 m claim",
+                          "segment_classification":"数值假设","inner_tail_classification":"数值假设"})
     p["geometry"].pop("L_target_m",None)
     p["solver"].update({"full360_mesh_mm":a.mesh,"full360_T_load_s":a.duration_s,"wall_mesh_mm":20.})
     p["solver"]["duration_sensitivity_s"]=[0.3,1.0,3.0]
     p["solver"]["time_mapping_note"]="Numerical time mapping only; not physical pump flow. Compare all three durations and pass energy gates."
+    p["solver"]["duration_classification"]="数值假设"
+    p["gas"]["time_compression_classification"]="数值假设：0.3s/69x仅历史基准，不是物理供流曲线"
     p["pressure"]["p_set_kPa"]=13.79
     with open(os.path.join(work,"v1_params.json"),"w",encoding="utf-8") as f: json.dump(p,f,indent=2)
     i=src.index("def _define_material(m, P):"); j=src.index("\ndef _build_and_run():",i)
