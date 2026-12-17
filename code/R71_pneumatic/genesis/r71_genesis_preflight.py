@@ -309,7 +309,7 @@ def main():
         # Broad domain accommodates the complete local blade cavity.
         scene=gs.Scene(sim_options=gs.options.SimOptions(dt=args.duration_s/args.steps,
           substeps=1,gravity=(0.0,-9.81,0.0)),
-          fem_options=gs.options.FEMOptions(),show_viewer=args.viewer)
+          fem_options=gs.options.FEMOptions(),coupler_options=gs.options.IPCCouplerOptions(),show_viewer=args.viewer)
         add_local_blade_walls(gs,scene,station,lower_y,args.mu)
         report["_scene"]=scene
         entity,verts,faces,mesh_path,method=cloth_route(gs,args,params,station,report,
