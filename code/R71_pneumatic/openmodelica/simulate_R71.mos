@@ -1,4 +1,4 @@
-loadModel(Modelica);
+// R71 parameter version v0.3; source: Thomas 1620 pump data and R71 dispatch.\nloadModel(Modelica);
 loadFile("R71GasCircuit.mo");
 simulate(R71GasCircuit,startTime=0,stopTime=20.7,numberOfIntervals=2070,outputFormat="csv",fileNamePrefix="R71GasCircuit");
 getErrorString();
