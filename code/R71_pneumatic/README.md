@@ -1,74 +1,133 @@
-# R71 Pneumatic Eversion — parameter set v0.3
+# R71 Pneumatic Eversion — parameter set v0.3 (C1 self-check revision)
 
-Initial code handoff only. No Abaqus or OpenModelica run is claimed and no result is validated.
+This is a code handoff, not a validated simulation. No Abaqus or OpenModelica run is claimed.
 N5 wall-sliding is the primary working line; suspended cantilever is comparison only. No tip
 payload, no retraction model, no 1 m claim, and no full-length 18–50 m prediction. Use existing
 components, standard parts and 3D-printed fixtures; no custom parts.
 
-## Six-task map
+## C1 corrections
 
-| Task | Files / implementation | Source and limitation |
-|---|---|---|
-| T1 gas | abaqus/r71_gas_inflator_template.inp documents the official keyword block; abaqus/patch_r70_deck.py converts the R70 cavity to ideal-gas cavity plus Explicit *FLUID INFLATOR with temperature/mass-flow table. Absolute ambient pressure 0.101325 MPa; CHECK NORMALS=YES. | Official SIMULIA cavity/inflator workflow. *FLUID FLUX is unsupported in Explicit, so inflator mass flow is used. No DOF8 pressure BC is paired with it. |
-| T2 cavity | generate_real_cavity_walls.py generates four rigid S4R shell walls for 18m and 50m rectangular slices; tube S4R explicitly requests ENHANCED hourglass control. | Gurit dimensions from dispatch. Local axes X=axial, Y=height, Z=width; source station height maps to Y and spar-web width to Z. Lower skin is y=-(R+0.30), aligned with R70 gravity -Y so N5 contact is physically the lower-skin contact. Verify transform against station CAD. |
-| T3 friction | five decks μ=0/0.20/0.30/0.40/0.80; both wall-film and film-film interactions are assigned each scan value. | Constant Coulomb approximation only; static/dynamic not distinguished; values need bench measurement. |
-| T4 film | Neo-Hookean C10=50.3 MPa, D10=0, t=0.12 mm; no yield/plasticity. Elastic contrast E=208 MPa, ν=0.35 available through patcher option. | Pasquier et al., RA-L 2023, arXiv:2306.04048 Table I. ν=0.45 elastic sensitivity can be generated with --elastic-contrast --nu 0.45; not yet run. |
-| T5 fields | S4R uses ENHANCED hourglass control; General Contact ALL EXTERIOR retains shell thickness. S/LE/PEEQ/CPRESS/CDISP and ALLIE/ALLAE/ALLKE/ALLWK are requested; ODB postprocessor computes max energy ratios. | PEEQ may be absent for hyperelastic-only material. CAE adapter creates separate inner-wall and fold-region NSET/ELSET tracking sets; verify them and CMASS/mass increase in ODB; missing energy history is FAIL. |
-| T6 gas | OpenModelica 1.5 L chamber, Thomas 1620 pump curve, adiabatic ideal-gas mass/energy balance and dV/dt=A*v_growth; CSV includes gauge/absolute p, mdot and v. The growth-mobility closure remains provisional. | Growth mobility is provisional numerical closure, not measured. Replace with measured v(p). One-way boundary transfer only, not bidirectional strong coupling. |
+- Corrected the frozen coordinate map to X=axial, Y=blade height, Z=blade width. The lower skin
+  is at Y=-(R+0.30 mm), tangent to the R70 tube centered at Y=0; upper/lower and left/right
+  shell element connectivity is reversed as needed so SPOS points outward from the cavity.
+- Corrected the generated work-folder parameter snapshot: C10=50.3 MPa, D10=0, no plasticity,
+  and no stale 1 m target field copied from R70.
+- Corrected the OpenModelica .mos first-line escaped newline that previously commented out
+  loadModel(Modelica). Added SI CSV checks for pressure consistency, Kelvin, kg/s and tonne/s.
+- Corrected inflator mass conversion and replaced the approximate linear-ramp mass correction
+  with numerical integration of the actual Smooth Step ramp against the piecewise-linear source
+  mass-flow curve. Abaqus mass flow is tonne/s in N-mm-tonne-s.
+- The Abaqus gas syntax intentionally uses *FLUID BEHAVIOR, NAME=... plus *MOLECULAR WEIGHT;
+  Abaqus does not require a made-up TYPE=GAS / IDEALGAS keyword. The cavity uses BEHAVIOR,
+  REF NODE, SURFACE, AMBIENT PRESSURE and CHECK NORMALS=YES.
+- The extractor now writes fold-envelope and inner-wall element color CSVs and hard-fails when
+  ALLKE/ALLIE or ALLAE/ALLIE history is missing. The fold set remains a bounding-box envelope,
+  not a verified exact 180-degree fold locus.
 
 ## Locked parameters
 
-v0.3; nominal Ø50 / natural Ø48.5 / R=24.25 mm; film 0.12 mm; gauge pressure 13.79 kPa;
-absolute reference 115.115 kPa at 293.15 K; density equivalent 1417 kg/m³. Literature growth
-pressure cited in dispatch is 11.5–23.7 kPa; 1034 Pa is not used as a criterion. Friction
-scan {0,0.20,0.30,0.40,0.80}. Mesh options 2/4 mm; wall mesh 20 mm.
+v0.3; Ø50 nominal / Ø48.5 natural / R=24.25 mm; membrane thickness 0.12 mm; gauge working
+pressure 13.79 kPa; ambient absolute pressure 101.325 kPa; working absolute pressure 115.115 kPa;
+temperature 293.15 K; Neo-Hookean isotropic effective proxy C10=50.3 MPa, D10=0; density
+equivalent 1417 kg/m3. Elastic contrast E=208 MPa, nu=0.35 (nu=0.45 sensitivity available).
+No plastic yield segment; 1034 Pa is not used as an eversion criterion. Literature growth pressure
+11.5–23.7 kPa is context only, not a project measurement.
 
-## Solver rationale and energy gate
+Friction scan {0, 0.20, 0.30, 0.40, 0.80} is constant Coulomb at both wall-film and film-film
+interfaces; static/dynamic friction is not distinguished and must be measured. Mesh options 2/4 mm;
+wall mesh 20 mm; station slices are local rectangular approximations, not imported blade CAD.
 
-Abaqus/Explicit ideal-gas inflation uses the official FLUID INFLATOR workflow. Explicit does
-not support *FLUID FLUX; therefore this implementation uses *FLUID INFLATOR PROPERTY with
-direct temperature and mass-flow history. The 20.7 s OpenModelica history is mapped to a 0.3 s Explicit quasi-static equivalent (time factor 69); mass flow is multiplied by the inverse time factor to preserve integrated mass, with a 0.003 s Smooth Step ramp. This is not real-time transient prediction. No global large mass scaling is added. Require max(ALLKE/ALLIE)<5% and
-max(ALLAE/ALLIE)<5% (preferably both <1–2%); mass-scaling added mass must remain <1–2% (the generator adds no mass scaling; verify .sta/.msg). CMASS change is gas inflow, not mass scaling.
+## Physics and solver interpretation
+
+OpenModelica uses a 1.5 L initial chamber, D=50 mm, Thomas 1620 curve
+Q(p)=max(0,16.5-11.25*p_bar) L/min, ideal-gas mass/energy balance, and dV/dt=A*v_growth.
+The 13.79 kPa growth-onset closure and mobility 1e-5 m/(s Pa) are provisional; mobility is not
+measured and must be replaced by bench v(p). The pump volumetric-flow reference-density conversion
+is also an assumption to compare against the actual pump datasheet.
+
+The OpenModelica history is 20.7 s. It is mapped to a 0.3 s Explicit quasi-static equivalent
+(time-compression factor 69); mass flow is scaled by 69, converted kg/s to tonne/s, and numerically
+ramp-corrected to preserve integrated inflow under the 0.003 s Smooth Step. This is not a real-time
+transient prediction. Inflator inlet temperature is held at 293.15 K as an explicit assumption;
+it is not taken from the OpenModelica cavity bulk temperature. Coupling is one-way, not strong
+two-way co-simulation.
+
+Abaqus ideal-gas units are N-mm-tonne-s: universal gas constant 8314 N mm/(mol K), molecular
+weight 2.897e-5 tonne/mol, absolute pressure in MPa, temperature in K, and mass flow in tonne/s.
+Initial fluid pressure is zero gauge; ambient absolute pressure is 0.101325 MPa. Fluid inflator
+mass flow is the only actuation: the patcher removes DOF-8 pressure boundary rows and *FLUID FLUX
+before inserting one *FLUID INFLATOR. No global mass scaling is added; verify added mass in
+.sta/.msg remains below 1–2%. CMASS change is cavity gas mass, not mass-scaling mass.
 
 ## WorkBuddy commands
 
-1. OpenModelica:
+Run commands from the repository root unless the command explicitly changes directory.
+
+1. Generate the 20.7 s gas history:
+   ~~~bash
    cd code/R71_pneumatic/openmodelica
    omc simulate_R71.mos
    python export_gas_boundary.py R71GasCircuit_res.csv R71_gas_boundary.csv
+   ~~~
 
-2. Abaqus deck generation:
+2. Generate each station/mesh family (this exports and patches decks only; it does not submit):
+   ~~~bash
    cd ../abaqus
    abaqus cae noGUI=build_r71_from_r70.py -- --station 18m --mesh 2
-   Repeat with station 50m and mesh 4. This exports and patches decks; it does not submit jobs.
+   abaqus cae noGUI=build_r71_from_r70.py -- --station 50m --mesh 2
+   abaqus cae noGUI=build_r71_from_r70.py -- --station 18m --mesh 4
+   abaqus cae noGUI=build_r71_from_r70.py -- --station 50m --mesh 4
+   ~~~
 
-3. Primary friction scan:
+3. Inspect the generated INP before any solve. Example for 18m / 2 mm / mu=0.20:
+   ~~~bash
    cd work_18m_m2.0
-   Inspect generated INP, then run:
    abaqus job=R71_18m_mu0.20 input=R71_18m_mu0.20.inp cpus=4 interactive
-   Repeat five μ values, both stations and both mesh densities in their respective work folders.
    abaqus python ../extract_r71_odb.py R71_18m_mu0.20.odb
    cd ../..
    python plot_r71_results.py --gas openmodelica/R71_gas_boundary.csv --fields abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_fields.csv --post abaqus/work_18m_m2.0/R71_18m_mu0.20_R71_post.json
+   ~~~
+   Repeat for mu = 0, 0.20, 0.30, 0.40, 0.80 in each station/mesh work folder.
 
-4. Elastic sensitivity:
+4. Elastic contrast E=208 MPa, nu=0.45 (run from code/R71_pneumatic):
+   ~~~bash
    cd abaqus/work_18m_m2.0
-   Generate the E=208 MPa, nu=0.45 comparison family:
    python ../patch_r70_deck.py --inp F3Full360Fluid.inp --gas-csv ../../openmodelica/R71_gas_boundary.csv --station 18m --elastic-contrast --nu 0.45
-   This creates five friction decks; inspect them before running.
+   ~~~
+   Inspect the five generated decks before submitting any solver job.
 
 ## Outputs
 
 R71_gas_boundary.csv; R71_18m_mu*.inp / R71_50m_mu*.inp; r71_walls_18m.inc /
-r71_walls_50m.inc; *_R71_post.json and *_R71_fields.csv; plot_r71_results.py PNG plots.
+r71_walls_50m.inc; *_R71_post.json; *_R71_fields.csv; *_R71_fold_color.csv;
+*_R71_inner_wall_color.csv; plot_r71_results.py PNG plots.
+
+## Required WorkBuddy checks before solving
+
+- Confirm CAE exports one *FLUID CAVITY retaining the correct REF NODE and SURFACE, plus
+  four distinct R70 cavity faces after the 300 mm geometry transformation; run CHECK NORMALS=YES.
+- Confirm exactly one inflator, no DOF-8 boundary row and no *FLUID FLUX; inspect the full
+  *FLUID BEHAVIOR / molecular-weight / physical-constants / initial-condition blocks.
+- Confirm generated assembly-level S4R wall elements, rigid bodies, shell sections, outward SPOS
+  sides and General Contact inclusion in the Abaqus release used.
+- Confirm IP_Self and IP_Wall assignments and R71_BLADE_WALLS appear in all five decks for
+  both stations; check contact side and N5 lower-skin contact.
+- Confirm energy history exists, both energy ratios <5% (prefer <1–2%), and .sta/.msg show
+  mass-scaling added mass <1–2%. A missing energy channel is FAIL.
+- Review fold and inner-wall color CSVs in ODB/CAE. The fold region is an approximate bounding-box
+  envelope and must not be called an exact 180-degree fold trace until visually verified.
 
 ## Sources
 
 - SIMULIA Fluid Cavity: https://docs.software.vt.edu/abaqusv2026/English/SIMACAEANLRefMap/simaanl-c-fluidcavities.htm
+- SIMULIA Fluid Cavity keyword: https://docs.software.vt.edu/abaqusv2026/English/SIMACAEKEYRefMap/simakey-r-fluidcavity.htm
+- SIMULIA Fluid Behavior: https://docs.software.vt.edu/abaqusv2025/English/SIMACAEKEYRefMap/simakey-r-fluidbehavior.htm
 - SIMULIA Fluid Inflator: https://docs.software.vt.edu/abaqusv2026/English/SIMACAEANLRefMap/simaanl-c-fluidinflator.htm
 - SIMULIA Inflator Property: https://docs.software.vt.edu/abaqusv2026/English/SIMACAEKEYRefMap/simakey-r-fluidinflatorproperty.htm
+- SIMULIA Explicit nodal output variables: https://docs.software.vt.edu/abaqusv2026/English/SIMACAEOUTRefMap/simaout-c-exp-nodalvariables.htm
 - Pasquier et al. 2023: https://arxiv.org/abs/2306.04048
 - Agharese & Okamura 2023: https://arxiv.org/abs/2306.01166
 
-R70 is reused and modified; SIMULIA keywords and OpenModelica are official/open-source components,
-not claimed as self-developed. This is a first-pass package, not a validated simulation.
+R70 source files and parameter snapshot are not modified. Abaqus and OpenModelica were not executed for
+this C1 pass; this package remains unvalidated. Do not describe reused official/open-source components
+as self-developed.
