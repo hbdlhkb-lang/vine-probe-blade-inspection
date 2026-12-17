@@ -86,7 +86,7 @@ def gas_patch(text,rows,temp_k=293.15,explicit_duration_s=3.0):
     ref=re.search(r"REF NODE\s*=\s*([^,\s]+)",line,re.I)
     if not surf or not ref: raise ValueError("Cavity line missing SURFACE/REF NODE: "+line)
     refname=ref.group(1); surfname=surf.group(1)
-    cav="*FLUID CAVITY, NAME=R71_AIR_CAVITY, BEHAVIOR=R71_IDEAL_AIR, REF NODE=%s, SURFACE=%s, AMBIENT PRESSURE=0.101325, CHECK NORMALS=YES"%(refname,surfname)
+    cav="*FLUID CAVITY, NAME=R71_AIR_CAVITY, BEHAVIOR=R71_IDEAL_AIR, ADIABATIC, REF NODE=%s, SURFACE=%s, AMBIENT PRESSURE=0.101325, CHECK NORMALS=YES"%(refname,surfname)
     text=text[:m.start()]+cav+text[m.end():]
     # 3D fluid-cavity behavior form requires an empty data line.
     tail=text[m.end():]
