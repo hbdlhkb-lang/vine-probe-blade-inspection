@@ -76,6 +76,25 @@ def pressure_at(history: dict[str, np.ndarray], source_t: float) -> tuple[float,
                  ("p_gauge_Pa", "p_absolute_Pa", "mdot_kg_s", "Tgas_K"))
 
 
+def material_density_front(positions: np.ndarray, particle_size: float) -> float:
+    """Return the leading material-density edge from observed particle occupancy."""
+    if positions.shape[0] == 0:
+        return 0.0
+    x = positions[:, 0]
+    bin_width = max(particle_size, 1.0e-3)
+    lo = math.floor(float(np.min(x)) / bin_width) * bin_width
+    hi = math.ceil(float(np.max(x)) / bin_width) * bin_width + bin_width
+    edges = np.arange(lo, hi + 0.5 * bin_width, bin_width)
+    if len(edges) < 2:
+        return float(np.max(x))
+    counts, edges = np.histogram(x, bins=edges)
+    if counts.size == 0 or int(np.max(counts)) == 0:
+        return float(np.max(x))
+    # Last axial bin above 10% of peak occupancy: observed material gradient.
+    occupied = np.where(counts >= 0.10 * float(np.max(counts)))[0]
+    return float(edges[int(occupied[-1]) + 1]) if occupied.size else float(np.max(x))
+
+
 def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.ndarray],
                 sim_dt: float, mpm_substeps: int) -> dict:
     tube = params["tube"]
@@ -107,6 +126,7 @@ def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.nd
             "particle_size_m": args.particle_size, "steps": args.steps,
             "scene_dt_s": sim_dt, "mpm_dt_s": MPM_DT_S, "mpm_substeps_per_scene_step": mpm_substeps,
             "mobility_scale": args.mobility_scale, "growth_mobility_m_s_Pa": gas["growth_mobility_m_s_Pa"],
+            "growth_onset_pressure_Pa": float(params["pressure"]["working_gauge_kPa"]) * 1000.0,
             "OD_mm": tube["nominal_diameter_mm"], "natural_ID_mm": tube["natural_diameter_mm"],
             "R_mm": tube["R_mm"], "lower_skin_gap_mm": 0.30,
             "lower_skin_Y_mm": -(float(tube["R_mm"]) + 0.30),
@@ -129,7 +149,7 @@ def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.nd
         ],
         "genesis_non_equivalent_to_abaqus": [
             "No hollow thin-wall membrane, inner/outer skin, fold geometry, or verified 180-degree eversion locus.",
-            "Emitter creates a solid cylindrical particle stream; x_front is the 99th-percentile measured particle X coordinate, not an assumed linear trajectory.",
+            "Emitter creates a solid cylindrical particle stream; x_front is the observed leading material-density gradient (last axial bin above 10% of peak occupancy), not an assumed linear trajectory or fold locus.",
             "No internal gas cavity, pressure traction, fluid-structure coupling, or closed gas mass balance inside Genesis.",
             "Genesis MPM Elastic is linear elastic; C10 is mapped to a small-strain E only for stiffness-scale screening.",
             "Particle discretization cannot resolve the 0.30 mm lower-skin clearance when particle size is millimetres.",
@@ -195,7 +215,7 @@ def main() -> int:
     nu = float(params["film"]["nu_contrast"])
     e_mpm = 6.0 * c10_pa * (1.0 + nu)
     rho = float(params["film"]["density_kg_m3"])
-    p_start = float(params["gas"].get("pStartGauge_Pa", 13790.0))
+    p_start = float(params["pressure"]["working_gauge_kPa"]) * 1000.0
     mobility = float(params["gas"]["growth_mobility_m_s_Pa"]) * args.mobility_scale
     # Domain encloses the real 18m/50m web planes, unlike the smaller tutorial box.
     lower = (-0.10, -0.10, -max(0.30, half_width_m + 0.02))
@@ -254,7 +274,7 @@ def main() -> int:
             if n_particles:
                 if not np.isfinite(positions).all():
                     raise RuntimeError("Non-finite MPM particle positions")
-                x_front_m = float(np.quantile(positions[:, 0], 0.99))
+                x_front_m = material_density_front(positions, args.particle_size)
                 min_z = float(np.min(positions[:, 2]))
                 max_z = float(np.max(positions[:, 2]))
                 # Contact proxy = fraction of particles within 2 particle diameters of a wall.
@@ -277,7 +297,7 @@ def main() -> int:
     np.save(npy_path, final_positions)
     elapsed = time.perf_counter() - start_wall
     report.update({
-        "status": "PASS_SCREENING_RUN" if len(final_positions) > 50 and not recycled else "FAIL_OR_INCONCLUSIVE",
+        "status": "PASS_SCREENING_RUN" if len(final_positions) > 50 and not recycled and elapsed <= 300.0 else "FAIL_OR_INCONCLUSIVE",
         "runtime": {"wall_seconds": elapsed, "steps_completed": len(rows),
                     "active_particles_final": int(len(final_positions)), "max_particles_seen": max_seen_particles,
                     "particle_cap_reached_or_recycled": recycled, "target_5min_met": elapsed <= 300.0},
@@ -286,7 +306,7 @@ def main() -> int:
                     "min_z_final_mm": float(rows[-1]["min_z_mm"]),
                     "max_z_final_mm": float(rows[-1]["max_z_mm"]),
                     "contact_proxy_final": float(rows[-1]["contact_proxy"]),
-                    "front_definition": "99th percentile of observed MPM particle X positions; no prescribed linear front"},
+                    "front_definition": "observed material-density gradient: last axial histogram bin above 10% of peak occupancy; not a fold-inversion locus"},
         "output_files": {"progress_csv": str(csv_path), "report_json": str(report_path), "final_particles_npy": str(npy_path)},
     })
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")

@@ -32,6 +32,7 @@ def main() -> int:
         "no deleted get_state API": "get_state(" not in source,
         "no hard-coded eversion success": not re.search(r"(?i)(eversion|everting).{0,50}(success|passed|validated)", source),
         "particle count >50 gate": "len(final_positions) > 50" in source,
+        "x_front from observed material gradient": "def material_density_front(" in source and "material_density_front(positions" in source,
         "output directory created": OUT.is_dir(),
         "get_particles_pos used without [0]": "get_particles_pos()" in source and "get_particles_pos()[0]" not in source,
         "Genesis GPU/32-bit init": "gs.init(backend=gs.gpu, precision=\"32\", logging_level=\"warning\")" in source,
