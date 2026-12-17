@@ -18,7 +18,7 @@ def main():
  with open(R70P,"r",encoding="utf-8") as f: p=json.load(f)
  p["meta"]["version"]="R71-v0.3"; p["film"].update({"thickness_mm":.12,"density_g_cm3":1.417,"E_MPa":208.,"nu":.35})
  p["geometry"].update({"fold_segment_mm":300.,"inner_tail_short_mm":90.})
- p["solver"].update({"full360_mesh_mm":a.mesh,"full360_T_load_s":.3,"wall_mesh_mm":20.})
+ p["solver"].update({"full360_mesh_mm":a.mesh,"full360_T_load_s":20.7,"wall_mesh_mm":20.})
  p["pressure"]["p_set_kPa"]=13.79
  with open(os.path.join(work,"v1_params.json"),"w",encoding="utf-8") as f: json.dump(p,f,indent=2)
  i=src.index("def _define_material(m, P):"); j=src.index("\ndef _build_and_run():",i)
