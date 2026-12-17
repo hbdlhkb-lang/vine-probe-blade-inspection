@@ -1,0 +1,66 @@
+# R71 Pneumatic Eversion — parameter set v0.3
+
+Initial code handoff only. No Abaqus or OpenModelica run is claimed and no result is validated.
+N5 wall-sliding is the primary working line; suspended cantilever is comparison only. No tip
+payload, no retraction model, no 1 m claim, and no full-length 18–50 m prediction. Use existing
+components, standard parts and 3D-printed fixtures; no custom parts.
+
+## Six-task map
+
+| Task | Files / implementation | Source and limitation |
+|---|---|---|
+| T1 gas | abaqus/patch_r70_deck.py converts the R70 cavity to ideal-gas cavity plus Explicit *FLUID INFLATOR with temperature/mass-flow table. Absolute ambient pressure 0.101325 MPa; CHECK NORMALS=YES. | Official SIMULIA cavity/inflator workflow. *FLUID FLUX is unsupported in Explicit, so inflator mass flow is used. No DOF8 pressure BC is paired with it. |
+| T2 cavity | generate_real_cavity_walls.py generates four rigid shell walls for 18m and 50m rectangular slices. | Gurit dimensions from dispatch. Local axes X=axial, Y=width, Z=height; lower skin shifted to z=-(R+0.30) so the R70 tube is tangent. Verify transform against station CAD. |
+| T3 friction | five decks μ=0/0.20/0.30/0.40/0.80; both wall-film and film-film interactions are assigned each scan value. | Constant Coulomb approximation only; static/dynamic not distinguished; values need bench measurement. |
+| T4 film | Neo-Hookean C10=50.3 MPa, D10=0, t=0.12 mm; no yield/plasticity. Elastic contrast E=208 MPa, ν=0.35 available through patcher option. | Pasquier et al., RA-L 2023, arXiv:2306.04048 Table I. ν=0.45 sensitivity is in params but separate deck generation remains a review item. |
+| T5 fields | S/LE/PEEQ/CPRESS/CDISP and ALLIE/ALLAE/ALLKE/ALLWK requests; ODB postprocessor computes max energy ratios. | PEEQ may be absent for hyperelastic-only material. Verify inner-wall/fold-edge tracking and CMASS/mass increase in ODB; missing energy history is FAIL. |
+| T6 gas | OpenModelica 1.5 L chamber, Thomas 1620 pump curve, ideal-gas mass balance and dV/dt=A*v_growth; CSV includes p, mdot and v. | Growth mobility is provisional numerical closure, not measured. Replace with measured v(p). One-way boundary transfer only, not bidirectional strong coupling. |
+
+## Locked parameters
+
+v0.3; nominal Ø50 / natural Ø48.5 / R=24.25 mm; film 0.12 mm; gauge pressure 13.79 kPa;
+absolute reference 115.115 kPa at 293.15 K; density equivalent 1417 kg/m³. Literature growth
+pressure cited in dispatch is 11.5–23.7 kPa; 1034 Pa is not used as a criterion. Friction
+scan {0,0.20,0.30,0.40,0.80}. Mesh options 2/4 mm; wall mesh 20 mm.
+
+## Solver rationale and energy gate
+
+Abaqus/Explicit ideal-gas inflation uses the official FLUID INFLATOR workflow. Explicit does
+not support *FLUID FLUX; therefore this implementation uses *FLUID INFLATOR PROPERTY with
+direct temperature and mass-flow history. Smooth Step from R70 is retained; short segment
+duration is 0.3 s. No global large mass scaling is added. Require max(ALLKE/ALLIE)<5% and
+max(ALLAE/ALLIE)<5% (preferably both <1–2%); mass increase must be independently checked
+and remain <1–2%.
+
+## WorkBuddy commands
+
+1. OpenModelica:
+   cd code/R71_pneumatic/openmodelica
+   omc simulate_R71.mos
+   python export_gas_boundary.py R71GasCircuit_res.csv R71_gas_boundary.csv
+
+2. Abaqus deck generation:
+   cd code/R71_pneumatic/abaqus
+   abaqus cae noGUI=build_r71_from_r70.py -- --station 18m --mesh 2
+   Repeat with station 50m and mesh 4. This exports and patches decks; it does not submit jobs.
+
+3. Inspect each generated deck, then run:
+   abaqus job=R71_18m_mu0.20 input=R71_18m_mu0.20.inp cpus=4 interactive
+   Repeat five μ values, both stations and both mesh densities.
+   abaqus python extract_r71_odb.py R71_18m_mu0.20.odb
+
+## Outputs
+
+R71_gas_boundary.csv; R71_18m_mu*.inp / R71_50m_mu*.inp; r71_walls_18m.inc /
+r71_walls_50m.inc; *_R71_post.json and *_R71_fields.csv.
+
+## Sources
+
+- SIMULIA Fluid Cavity: https://docs.software.vt.edu/abaqusv2026/English/SIMACAEANLRefMap/simaanl-c-fluidcavities.htm
+- SIMULIA Fluid Inflator: https://docs.software.vt.edu/abaqusv2026/English/SIMACAEANLRefMap/simaanl-c-fluidinflator.htm
+- SIMULIA Inflator Property: https://docs.software.vt.edu/abaqusv2026/English/SIMACAEKEYRefMap/simakey-r-fluidinflatorproperty.htm
+- Pasquier et al. 2023: https://arxiv.org/abs/2306.04048
+- Agharese & Okamura 2023: https://arxiv.org/abs/2306.01166
+
+R70 is reused and modified; SIMULIA keywords and OpenModelica are official/open-source components,
+not claimed as self-developed. This is a first-pass package, not a validated simulation.
