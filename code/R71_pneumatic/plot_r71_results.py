@@ -19,7 +19,8 @@ def main():
     gas=read_csv(a.gas)
     t=[float(r["time_s"]) for r in gas]
     for col,label,name,scale in (
-        ("p_gauge_Pa","Gauge pressure [kPa]","gas_pressure",1e-3),\n        ("p_absolute_Pa","Absolute pressure [kPa]","gas_absolute_pressure",1e-3),
+        ("p_gauge_Pa","Gauge pressure [kPa]","gas_pressure",1e-3),
+        ("p_absolute_Pa","Absolute pressure [kPa]","gas_absolute_pressure",1e-3),
         ("mdot_kg_s","Mass flow [kg/s]","gas_mass_flow",1.0),
         ("v_growth_m_s","Growth velocity [m/s]","gas_growth_velocity",1.0)):
         y=[float(r[col])*scale for r in gas]
