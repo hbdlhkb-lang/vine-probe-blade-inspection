@@ -36,6 +36,7 @@ def main():
  src=src[:i]+mat+src[j:]
  src=src.replace("wall_y = -(R + gap)","wall_y = -100000.0  # R71 replaces legacy plate with real station walls")\n src=src.replace("USE_HYPERELASTIC = False","USE_HYPERELASTIC = True")
  src=src.replace("job.submit()\n    job.waitForCompletion()","job.writeInput(consistencyChecking=OFF)  # R71 export only")
+ src=src.replace('result["status"] = "ODB generated"','result["status"] = "CAE deck exported only; no ODB generated"')
  r70copy=os.path.join(work,"f3_eversion_full360_fluidcavity.py")
  with open(r70copy,"w",encoding="utf-8") as f: f.write(src)
  old=os.getcwd()
