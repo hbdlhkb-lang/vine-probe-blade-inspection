@@ -14,7 +14,7 @@ try:
 except NameError:
     HERE = os.getcwd()
 PARAMS = os.path.join(HERE, "v1_params.json")
-with open(PARAMS, "r") as _f:
+with open(PARAMS, "r", encoding="utf-8") as _f:
     P = json.load(_f)
 
 USE_HYPERELASTIC = False  # True = official reference-data mechanism comparison only
@@ -43,42 +43,55 @@ def _pressure_kpa():
 
 
 def _make_cavity_surface(a, inst, La, Li, R, Rf, mesh):
-    """Create cavity boundary from inner tail, inner fold, tail end-cap and root seal.
+    """Build the closed cavity boundary by locating all four revolved faces.
 
-    The revolved closed profile explicitly contains both radial closure segments.
-    Face selection is geometric; fail loudly rather than silently making an open cavity.
+    A full 360-degree revolve makes cylindrical faces wrap around the axis;
+    narrow Cartesian bounding boxes therefore cannot select them reliably.
+    Representative points are placed away from the revolve seam. Any missing,
+    ambiguous, or duplicated face is a fatal error: never create an open cavity.
     """
-    eps = max(0.8 * mesh, 0.5)
-    def face_box(x0, x1, y0, y1, z0=-1.0e6, z1=1.0e6):
-        fs = inst.faces.getByBoundingBox(xMin=x0, xMax=x1, yMin=y0, yMax=y1,
-                                         zMin=z0, zMax=z1)
-        if len(fs) == 0:
-            raise RuntimeError("Cavity face selection empty: x[%g,%g] y[%g,%g]" %
-                               (x0, x1, y0, y1))
-        return fs
+    theta = 0.731
+    c, s = math.cos(theta), math.sin(theta)
+    inner_r = R - 2.0 * Rf
 
-    # Inner tail cylindrical face; inner fold toroidal face; tail radial disk;
-    # root radial annular seal. These are four distinct profile-generated faces.
-    inner = face_box(La-Li-eps, La+eps, R-2*Rf-eps, R-2*Rf+eps)
-    fold = face_box(La-Rf-eps, La+Rf+eps, R-2*Rf-eps, R+eps)
-    tail = face_box(La-Li-eps, La-Li+eps, -eps, R-2*Rf+eps)
-    root = face_box(-eps, eps, R-2*Rf-eps, R+eps)
-    # Keep only cavity-side surfaces. Overlap at geometric boundaries is acceptable.
-    a.Surface(name="CavityInnerTail", side1Faces=inner)
-    a.Surface(name="CavityInnerFold", side1Faces=fold)
-    a.Surface(name="CavityTailCap", side1Faces=tail)
-    a.Surface(name="CavityRootSeal", side1Faces=root)
-    # A surface assembly can be assembled from the four named surface objects.
-    # Abaqus API varies by release; use the Surface constructor with face collections
-    # as the primary path, then a union fallback.
-    try:
-        all_faces = inner + fold + tail + root
-        a.Surface(name="ClosedFluidCavity", side1Faces=all_faces)
-    except Exception:
+    specs = (
+        ("CavityInnerTail",
+         (La - Li / 2.0, inner_r * c, inner_r * s)),
+        ("CavityInnerFold",
+         (La + Rf, (R - Rf) * c, (R - Rf) * s)),
+        ("CavityTailCap",
+         (La - Li, inner_r * 0.5 * c, inner_r * 0.5 * s)),
+        ("CavityRootSeal",
+         (0.0, R * 0.5 * c, R * 0.5 * s)),
+    )
+    selected = {}
+    for surface_name, point in specs:
         try:
-            a.Surface(name="ClosedFluidCavity", side1Faces=inner, side2Faces=fold)
+            found = inst.faces.findAt((point,))
         except Exception as e:
-            raise RuntimeError("Cannot construct closed cavity surface: %s" % e)
+            raise RuntimeError("%s findAt failed at %s: %s" %
+                               (surface_name, point, e))
+        if found is None or len(found) != 1:
+            count = 0 if found is None else len(found)
+            raise RuntimeError("%s expected exactly one face, found %d at %s" %
+                               (surface_name, count, point))
+        face = found[0]
+        face_index = face.index
+        if face_index in selected:
+            raise RuntimeError("%s resolved to duplicate face index %s; "
+                               "closed cavity boundary is incomplete" %
+                               (surface_name, face_index))
+        selected[face_index] = face
+        a.Surface(name=surface_name, side1Faces=(face,))
+
+    if len(selected) != 4:
+        raise RuntimeError("Closed cavity requires four distinct faces; got %d" %
+                           len(selected))
+    try:
+        a.Surface(name="ClosedFluidCavity",
+                  side1Faces=tuple(selected.values()))
+    except Exception as e:
+        raise RuntimeError("Cannot construct four-face closed cavity surface: %s" % e)
     return a.surfaces["ClosedFluidCavity"]
 
 
@@ -223,8 +236,15 @@ def _build_and_run():
         print("[warn] fieldOutputRequests unavailable; defaults retained:", e)
     try:
         m.historyOutputRequests["H-Output-1"].setValues(variables=PRESELECT)
-    except Exception:
-        pass
+    except Exception as e:
+        print("[warn] default history output request unavailable:", e)
+    # Best-effort cavity pressure/volume request at the cavity reference point.
+    try:
+        m.HistoryOutputRequest(name="CavityHistory", createStepName="Evert",
+                               variables=("PCAV", "CVOL"),
+                               region=a.sets["CAVITY_RP"], frequency=1)
+    except Exception as e:
+        print("[warn] PCAV/CVOL history request unavailable:", e)
     tip = inst.nodes.getByBoundingSphere((La+Rf, R-Rf, 0.0), 0.7*mesh_size+Rf)
     a.Set(name="TIP", nodes=tip)
 
@@ -260,6 +280,10 @@ def _extract_cavity_history(odb):
                                           "data": [[float(x), float(y)] for x,y in series.data]})
     except Exception as e:
         out["error"] = str(e)
+    if not out["pressure"]:
+        out["pressure_note"] = "No pressure history channel found in ODB; left empty, not inferred."
+    if not out["volume"]:
+        out["volume_note"] = "No cavity-volume history channel found in ODB; left empty, not inferred."
     return out
 
 
@@ -301,34 +325,6 @@ def _export_frames(meta):
             "cavity_volume_series": len(cavity["volume"])}
 
 
-def _write_inp_fallback(meta):
-    """Keyword fallback for a generated input deck. Requires a valid cavity surface set.
-
-    This is deliberately fail-closed: it will not fabricate a cavity element/surface name.
-    A model-generated .inp must contain a closed surface ELSET/SURFACE named CAVITY_SURF.
-    """
-    inp = os.path.join(HERE, JOB_NAME + ".inp")
-    if not os.path.exists(inp):
-        raise RuntimeError("CAE-generated input deck missing; cannot perform keyword fallback")
-    with open(inp, "r") as f:
-        lines = f.readlines()
-    txt = "".join(lines)
-    if "*FLUID CAVITY" not in txt.upper():
-        raise RuntimeError("Generated inp lacks a valid closed cavity surface; refusing unsafe keyword injection")
-    if "*FLUID BEHAVIOR" not in txt.upper():
-        txt += "\n*FLUID BEHAVIOR, NAME=R70_GAS, TYPE=IDEAL GAS\n1.0\n"
-    txt += "\n** R70 pressure fallback: reference-node DOF 8\n"
-    txt += "*BOUNDARY, AMPLITUDE=Amp\nCAVITY_RP, 8, 8, %.9g\n" % meta["pressure_input_MPa"]
-    with open(inp, "w") as f:
-        f.write(txt)
-    try:
-        mdb.JobFromInputFile(name=JOB_NAME+"_INP", inputFileName=inp)
-        jb = mdb.jobs[JOB_NAME+"_INP"]
-        jb.submit(); jb.waitForCompletion()
-    except Exception as e:
-        raise RuntimeError("JobFromInputFile fallback failed: %s" % e)
-
-
 def main():
     do_fe = "--fe" in sys.argv
     result = {"script": os.path.basename(__file__) if "__file__" in globals() else "f3_eversion_full360_fluidcavity.py",
@@ -349,13 +345,9 @@ def main():
                     result["post_error"] = str(e)
             except Exception as e:
                 result["status"] = "CAE_API_FAILED: " + str(e)
-                # Explicit fallback is attempted only if a deck with a valid cavity
-                # surface already exists; otherwise fail closed rather than inventing topology.
-                try:
-                    _write_inp_fallback(result.get("meta", {"pressure_input_MPa": _pressure_kpa()/1000.0}))
-                    result["fallback"] = "JobFromInputFile completed"
-                except Exception as fe:
-                    result["fallback_error"] = str(fe)
+                # Fail closed: pressure is applied only through FluidCavityPressureBC.
+                # Do not inject an unverified DOF-8 *BOUNDARY fallback.
+                result["fallback"] = "disabled: no DOF-8 pressure injection; inspect CAE_API_FAILED"
     with open(os.path.join(HERE, "F3Full360Fluid_result.json"), "w") as f:
         json.dump(result, f, indent=2)
     print(json.dumps(result, indent=2))
