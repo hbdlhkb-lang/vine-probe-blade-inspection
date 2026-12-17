@@ -28,8 +28,7 @@ scan {0,0.20,0.30,0.40,0.80}. Mesh options 2/4 mm; wall mesh 20 mm.
 Abaqus/Explicit ideal-gas inflation uses the official FLUID INFLATOR workflow. Explicit does
 not support *FLUID FLUX; therefore this implementation uses *FLUID INFLATOR PROPERTY with
 direct temperature and mass-flow history. The Explicit step follows the 20.7 s gas-circuit history; a 0.3 s Smooth Step ramp is applied to inflator mass flow. No global large mass scaling is added. Require max(ALLKE/ALLIE)<5% and
-max(ALLAE/ALLIE)<5% (preferably both <1–2%); mass increase must be independently checked
-and remain <1–2%.
+max(ALLAE/ALLIE)<5% (preferably both <1–2%); mass-scaling added mass must remain <1–2% (the generator adds no mass scaling; verify .sta/.msg). CMASS change is gas inflow, not mass scaling.
 
 ## WorkBuddy commands
 
