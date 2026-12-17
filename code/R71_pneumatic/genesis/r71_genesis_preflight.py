@@ -315,6 +315,8 @@ def main():
     report["output_files"]={"progress_csv":str(csv_path),"report_json":str(report_path),"surface_obj":str(obj_path)}
     report["status"]="KINEMATIC_FRONT_READY_GENESIS_NOT_RUN"
     try:
+        if args.route=="annular-mpm":
+            raise RuntimeError("Annular MPM fallback is reserved but not implemented in this commit; refusing to substitute a solid emitter stream.")
         import genesis as gs
         gs.init(backend=gs.gpu,precision="32",logging_level="warning")
         station=params["stations"][args.station]
