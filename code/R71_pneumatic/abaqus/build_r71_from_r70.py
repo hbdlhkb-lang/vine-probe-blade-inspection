@@ -34,7 +34,23 @@ def main():
     return t,208.0,0.35,rho
 '''
  src=src[:i]+mat+src[j:]
- src=src.replace("wall_y = -(R + gap)","wall_y = -100000.0  # R71 replaces legacy plate with real station walls")\n src=src.replace("USE_HYPERELASTIC = False","USE_HYPERELASTIC = True")
+ src=src.replace("wall_y = -(R + gap)","wall_y = -100000.0  # R71 replaces legacy plate with real station walls")
+ tracking = """    tube.Set(name="R71_ALL_MEMBRANE_ELSET", elements=tube.elements)
+    inner_nodes = tube.nodes.getByBoundingBox(xMin=La-Li+2.0*mesh_size, xMax=La-2.0*mesh_size,
+                                               yMin=-1.0e4, yMax=1.0e4, zMin=-1.0e4, zMax=1.0e4)
+    inner_elems = tube.elements.getByBoundingBox(xMin=La-Li+2.0*mesh_size, xMax=La-2.0*mesh_size,
+                                                  yMin=-1.0e4, yMax=1.0e4, zMin=-1.0e4, zMax=1.0e4)
+    fold_nodes = tube.nodes.getByBoundingBox(xMin=La-2.0*Rf, xMax=La+2.0*Rf,
+                                              yMin=-1.0e4, yMax=1.0e4, zMin=-1.0e4, zMax=1.0e4)
+    fold_elems = tube.elements.getByBoundingBox(xMin=La-2.0*Rf, xMax=La+2.0*Rf,
+                                                 yMin=-1.0e4, yMax=1.0e4, zMin=-1.0e4, zMax=1.0e4)
+    tube.Set(name="R71_INNER_WALL_TRACK_NSET", nodes=inner_nodes)
+    tube.Set(name="R71_INNER_WALL_TRACK_ELSET", elements=inner_elems)
+    tube.Set(name="R71_FOLD_OUTER_TRACK_NSET", nodes=fold_nodes)
+    tube.Set(name="R71_FOLD_OUTER_TRACK_ELSET", elements=fold_elems)
+"""
+ src=src.replace("    tube.generateMesh()","    tube.generateMesh()\\n"+tracking.rstrip())
+\n src=src.replace("USE_HYPERELASTIC = False","USE_HYPERELASTIC = True")
  src=src.replace("job.submit()\n    job.waitForCompletion()","job.writeInput(consistencyChecking=OFF)  # R71 export only")
  src=src.replace('result["status"] = "ODB generated"','result["status"] = "CAE deck exported only; no ODB generated"')
  r70copy=os.path.join(work,"f3_eversion_full360_fluidcavity.py")
