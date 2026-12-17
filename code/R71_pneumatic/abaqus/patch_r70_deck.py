@@ -146,7 +146,7 @@ def main():
         raise ValueError("Generated wall include is malformed (newline/keyword check)")
     pos=base.upper().find("*END ASSEMBLY")
     if pos<0: raise ValueError("No *END ASSEMBLY")
-    base=base[:pos]+wall+"\n*SURFACE, TYPE=ELEMENT, NAME=R71_BLADE_WALLS\nR71_ALL_WALLS, SPOS\n*SHELL SECTION, ELSET=R71_ALL_WALLS, MATERIAL=R71_RIGID_WALL\n5.0\n"+base[pos:]
+    base=base[:pos]+wall+"\n*SURFACE, TYPE=ELEMENT, NAME=R71_BLADE_WALLS\nR71_ALL_WALLS, SNEG\n*SHELL SECTION, ELSET=R71_ALL_WALLS, MATERIAL=R71_RIGID_WALL\n5.0\n"+base[pos:]
     rigid="*MATERIAL, NAME=R71_RIGID_WALL\n*DENSITY\n7.85e-9\n*ELASTIC\n210000., 0.3\n"
     pos=base.upper().find("*ASSEMBLY")
     if pos<0: raise ValueError("No *ASSEMBLY")
