@@ -20,7 +20,9 @@ def friction(text,name,mu):
 def gas_patch(text,rows,temp=293.15):
  m=re.search(r"(?im)^\*FLUID CAVITY[^\n]*$",text)
  if not m: raise ValueError("No exported *FLUID CAVITY")
- line=m.group(0); surf=re.search(r"SURFACE\s*=\s*([^,\s]+)",line,re.I); ref=re.search(r"REF NODE\s*=\s*([^,\s]+)",line,re.I)
+ line=m.group(0)
+ surf=re.search(r"SURFACE\s*=\s*([^,\s]+)",line,re.I)
+ ref=re.search(r"REF NODE\s*=\s*([^,\s]+)",line,re.I)
  if not surf or not ref: raise ValueError("Cavity line missing SURFACE/REF NODE: "+line)
  cav="*FLUID CAVITY, NAME=R71_AIR_CAVITY, BEHAVIOR=R71_IDEAL_AIR, REF NODE=%s, SURFACE=%s, AMBIENT PRESSURE=0.101325, CHECK NORMALS=YES"%(ref.group(1),surf.group(1))
  text=text[:m.start()]+cav+text[m.end():]
@@ -34,16 +36,17 @@ def gas_patch(text,rows,temp=293.15):
   if pos<0: raise ValueError("No model-data insertion point for physical constants")
   text=text[:pos]+"*PHYSICAL CONSTANTS, UNIVERSAL GAS CONSTANT=8314., ABSOLUTE ZERO=0.\n"+text[pos:]
  text=re.sub(r"(?ims)^\*FLUID PRESSURE[^\n]*\n.*?(?=^\*|\Z)","",text)
- # Remove any DOF-8 boundary line only when it references the cavity RP set.
  text=re.sub(r"(?im)^CAVITY_RP\s*,\s*8\s*,\s*8\s*,[^\n]*\n","",text)
  table="*FLUID INFLATOR PROPERTY, NAME=R71_PUMP_PROP, TYPE=TEMPERATURE AND MASS\n"
- for t,md in rows: table+="%.9g, %.8g, %.12g\n"%(t,temp,md/1000.0) # kg/s -> tonne/s
+ for t,md in rows: table+="%.9g, %.8g, %.12g\n"%(t,temp,md/1000.0)
  table+="*FLUID INFLATOR, NAME=R71_PUMP, PROPERTY=R71_PUMP_PROP\n"+ref.group(1)+"\n"
  pos=text.upper().find("*STEP")
  if pos<0: raise ValueError("No *STEP")
- text=text[:pos]+table+text[pos:]
+ amp="*AMPLITUDE, NAME=R71_SMOOTH_MASS, DEFINITION=SMOOTH STEP\n0.0, 0.0, 0.3, 1.0, 20.7, 1.0\n"
+ text=text[:pos]+table+amp+text[pos:]
  sm=re.search(r"(?im)^\*STEP[^\n]*$",text)
- text=text[:pos]+table+"*AMPLITUDE, NAME=R71_SMOOTH_MASS, DEFINITION=SMOOTH STEP\n0.0, 0.0, 0.3, 1.0, 20.7, 1.0\n"+text[pos:]\n sm=re.search(r"(?im)^\\*STEP[^\\n]*$",text)\n text=text[:sm.end()]+"\n*FLUID INFLATOR ACTIVATION, MASS FLOW AMPLITUDE=R71_SMOOTH_MASS\nR71_PUMP\n"+text[sm.end():]
+ if not sm: raise ValueError("Cannot locate first *STEP")
+ text=text[:sm.end()]+"\n*FLUID INFLATOR ACTIVATION, MASS FLOW AMPLITUDE=R71_SMOOTH_MASS\nR71_PUMP\n"+text[sm.end():]
  out="\n*OUTPUT, FIELD, NUMBER INTERVAL=40\n*NODE OUTPUT\nU\n*ELEMENT OUTPUT\nS, LE, PEEQ\n*CONTACT OUTPUT\nCPRESS, CDISP\n*OUTPUT, HISTORY, FREQUENCY=1\n*ENERGY OUTPUT\nALLIE, ALLAE, ALLKE, ALLWK\n"
  end=text.upper().find("*END STEP")
  if end<0: raise ValueError("No *END STEP")
