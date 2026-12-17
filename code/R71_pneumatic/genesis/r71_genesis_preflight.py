@@ -182,7 +182,7 @@ def cloth_route(gs, args, params, station, report, x_front):
     mesh_path=OUT_DIR/"r71_vine_hollow_shell.obj"
     write_obj(mesh_path,vertices,faces)
     # Mesh morph path is deliberately explicit and checked at runtime.
-    try: morph=gs.morphs.Mesh(file=str(mesh_path), fixed=False)
+    try: morph=gs.morphs.Mesh(file=str(mesh_path))
     except Exception as exc: raise RuntimeError(f"Genesis Mesh morph rejected hollow OBJ: {exc}") from exc
     entity=report["_scene"].add_entity(morph=morph,material=material)
     # Fail closed rather than silently claim pressure loading/eversion when no
