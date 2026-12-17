@@ -34,7 +34,7 @@ def main():
     return t,208.0,0.35,rho
 '''
  src=src[:i]+mat+src[j:]
- src=src.replace("wall_y = -(R + gap)","wall_y = -100000.0  # R71 replaces legacy plate with real station walls")
+ src=src.replace("wall_y = -(R + gap)","wall_y = -500.0  # R71 legacy plate is outside both station sidewalls")
  tracking = """    tube.Set(name="R71_ALL_MEMBRANE_ELSET", elements=tube.elements)
     inner_nodes = tube.nodes.getByBoundingBox(xMin=La-Li+2.0*mesh_size, xMax=La-2.0*mesh_size,
                                                yMin=-1.0e4, yMax=1.0e4, zMin=-1.0e4, zMax=1.0e4)
