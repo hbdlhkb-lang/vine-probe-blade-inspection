@@ -136,7 +136,7 @@ def gas_patch(text,rows,temp_k=293.15,explicit_duration_s=3.0):
     if not sm: raise ValueError("Cannot locate first *STEP")
     text=text[:sm.end()]+"\n*FLUID INFLATOR ACTIVATION, MASS FLOW AMPLITUDE=R71_SMOOTH_MASS\nR71_PUMP\n"+text[sm.end():]
     out=("\n*OUTPUT, FIELD, NUMBER INTERVAL=40\n*NODE OUTPUT\nU\n"
-         "*ELEMENT OUTPUT\nS, LE, PEEQ\n*CONTACT OUTPUT\nCPRESS, CDISP\n"
+         "*ELEMENT OUTPUT\nS, LE\n*CONTACT OUTPUT\nCPRESS, CDISP\n"
          "*OUTPUT, HISTORY, FREQUENCY=1\n*NODE OUTPUT, NSET="+refname+"\n"
          "PCAV, CVOL, CTEMP, CMASS, MINFL\n*ENERGY OUTPUT\nALLIE, ALLAE, ALLKE, ALLWK\n")
     end=text.upper().find("*END STEP")
