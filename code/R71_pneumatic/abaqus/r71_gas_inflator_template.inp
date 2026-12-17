@@ -1,7 +1,7 @@
 ** R71 parameter version v0.3
-** Source: R71 dispatch 2026-12-17; official SIMULIA ideal-gas cavity/inflator keyword workflow.
-** REFERENCE BLOCK ONLY: this is not a standalone model. Use patch_r70_deck.py to merge into
-** the CAE-exported closed-cavity deck after verifying REF NODE and SURFACE names.
+** Source: official SIMULIA ideal-gas cavity/inflator keyword workflow.
+** REFERENCE BLOCK ONLY: not a standalone model. Merge into the CAE-exported closed-cavity deck
+** after verifying REF NODE, SURFACE, four-face closure and local normals.
 **
 *PHYSICAL CONSTANTS, UNIVERSAL GAS CONSTANT=8314., ABSOLUTE ZERO=0.
 *FLUID BEHAVIOR, NAME=R71_IDEAL_AIR
@@ -9,13 +9,15 @@
 2.897e-5
 **
 ** Ambient absolute pressure = 0.101325 MPa in N-mm-tonne-s units.
-** The initial cavity gauge pressure is zero; working target is 13.79 kPa gauge.
+** Initial cavity pressure is zero gauge; working target is 13.79 kPa gauge.
 *INITIAL CONDITIONS, TYPE=FLUID PRESSURE
 CAVITY_RP, 0.0
 *INITIAL CONDITIONS, TYPE=TEMPERATURE
 CAVITY_RP, 293.15
 *FLUID CAVITY, NAME=R71_AIR_CAVITY, BEHAVIOR=R71_IDEAL_AIR, REF NODE=CAVITY_RP, SURFACE=ClosedFluidCavity, AMBIENT PRESSURE=0.101325, CHECK NORMALS=YES
+
 **
+** 3D cavity: retain the required blank data line after *FLUID CAVITY.
 ** Data columns: inflation_time_s, inlet_temperature_K, mass_flow_tonne_per_s.
 ** Actual time-series rows are inserted from OpenModelica CSV by patch_r70_deck.py.
 *FLUID INFLATOR PROPERTY, NAME=R71_PUMP_PROP, TYPE=TEMPERATURE AND MASS
@@ -24,7 +26,7 @@ CAVITY_RP, 293.15
 *FLUID INFLATOR, NAME=R71_PUMP, PROPERTY=R71_PUMP_PROP
 CAVITY_RP
 *AMPLITUDE, NAME=R71_SMOOTH_MASS, DEFINITION=SMOOTH STEP
-0.0, 0.0, 0.3, 1.0, 20.7, 1.0
+0.0, 0.0, 0.003, 1.0, 0.3, 1.0
 **
 ** Insert within the Explicit analysis step:
 *FLUID INFLATOR ACTIVATION, MASS FLOW AMPLITUDE=R71_SMOOTH_MASS
