@@ -46,6 +46,30 @@ def check_genesis_api() -> list[str]:
         if not ok:
             errors.append("Genesis API missing: " + label)
     print("INFO  Genesis version:", getattr(gs, "__version__", "unknown"))
+    try:
+        from genesis.engine.entities.fem_entity import FEMEntity
+        for method in ("set_verts_pos", "set_verts_vel", "get_verts_pos"):
+            ok = callable(getattr(FEMEntity, method, None))
+            print(("PASS" if ok else "FAIL") + "  FEMEntity API: " + method)
+            if not ok:
+                errors.append("FEMEntity API missing: " + method)
+    except Exception as exc:
+        errors.append(f"FEMEntity import failed: {type(exc).__name__}: {exc}")
+    try:
+        import torch
+        gpu_ok = bool(torch.cuda.is_available())
+        print(("PASS" if gpu_ok else "FAIL") + "  CUDA GPU available")
+        if gpu_ok:
+            print("INFO  CUDA device:", torch.cuda.get_device_name(0))
+        else:
+            errors.append("CUDA GPU unavailable in this Python environment")
+    except Exception as exc:
+        errors.append(f"PyTorch/CUDA check failed: {type(exc).__name__}: {exc}")
+    try:
+        import uipc  # noqa: F401
+        print("PASS  UIPC Python module import")
+    except Exception as exc:
+        errors.append(f"UIPC import failed: {type(exc).__name__}: {exc}")
     print("INFO  pressure surface traction: not assumed supported; no public Cloth pressure API is called")
     return errors
 
