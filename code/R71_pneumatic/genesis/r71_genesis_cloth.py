@@ -294,7 +294,7 @@ def write_initial_camera_frame(scene: Any, out_dir: Path) -> dict[str, Any]:
             raise RuntimeError(f"Unexpected camera image shape: {rgb_array.shape}")
         rgb_array = rgb_array[..., :3]
         if rgb_array.dtype != np.uint8:
-            rgb_array = np.asarray(np.clip(rgb_array * 255.0, 0.0, 255.0), dtype=np.uint8)
+            rgb_array = np.asarray(rgb_array * 255.0, dtype=np.uint8)
         image_path = out_dir / "r71_genesis_initial_shell.png"
         try:
             from PIL import Image
