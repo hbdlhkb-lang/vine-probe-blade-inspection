@@ -64,12 +64,12 @@ def main():
  subprocess.check_call([sys.executable,wallgen,"--station",a.station,"--length-mm",str(a.length_mm),"--mesh-mm",str(a.wall_mesh_mm),"--out",wallout])
  wall=open(wallout,"r").read(); pos=base.upper().find("*END ASSEMBLY")
  if pos<0: raise ValueError("No *END ASSEMBLY")
- base=base[:pos]+wall+"\n*SHELL SECTION, ELSET=R71_ALL_WALLS, MATERIAL=R71_RIGID_WALL\n5.0\n"+base[pos:]
+ base=base[:pos]+wall+"\n*SURFACE, TYPE=ELEMENT, NAME=R71_BLADE_WALLS\nR71_ALL_WALLS, SPOS\n*SHELL SECTION, ELSET=R71_ALL_WALLS, MATERIAL=R71_RIGID_WALL\n5.0\n"+base[pos:]
  # Section/material definitions must precede assembly-level wall nodes/elements.
  rigid="*MATERIAL, NAME=R71_RIGID_WALL\n*DENSITY\n7.85e-9\n*ELASTIC\n210000., 0.3\n"
  pos=base.upper().find("*ASSEMBLY")
  base=base[:pos]+rigid+base[pos:]
- base=gas_patch(base,rows)
+ base=gas_patch(base,rows)\n # Route new station walls through the wall-film friction property; self-contact remains IP_Self.\n base,nassign=re.subn(r"(?i)PipeOuter\\s*,\\s*WallTop\\s*,\\s*IP_Wall","PipeOuter, R71_BLADE_WALLS, IP_Wall",base,count=1)\n if nassign!=1: raise ValueError("Could not redirect wall-film contact assignment to R71_BLADE_WALLS")
  for mu in (0,.2,.3,.4,.8):
   deck=friction(friction(base,"IP_Self",mu),"IP_Wall",mu)
   out="** R71 v0.3 mu wall-film=%.2f; mu film-film=%.2f; constant Coulomb\n"%(mu,mu)+deck
