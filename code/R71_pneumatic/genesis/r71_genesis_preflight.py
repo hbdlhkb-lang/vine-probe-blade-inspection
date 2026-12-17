@@ -109,11 +109,11 @@ def hollow_tube_surface(od_m, id_m, length_m, n_axial=N_AXIAL, n_theta=N_THETA):
             for j in range(n_theta):
                 a,b=idx(layer,i,j),idx(layer,i,j+1)
                 c,d=idx(layer,i+1,j+1),idx(layer,i+1,j)
-                faces.append((a,b,c,d) if layer==0 else (a,d,c,b))
+                faces.extend(((a,b,c),(a,c,d)) if layer==0 else ((a,d,c),(a,c,b)))
     # Annular rims close both ends without capping the lumen.
     for i in (0,n_axial-1):
         for j in range(n_theta):
-            faces.append((idx(0,i,j),idx(1,i,j),idx(1,i,j+1),idx(0,i,j+1)))
+            faces.extend(((idx(0,i,j),idx(1,i,j),idx(1,i,j+1)),(idx(0,i,j),idx(1,i,j+1),idx(0,i,j+1))))
     return np.asarray(verts,dtype=np.float32), np.asarray(faces,dtype=np.int32)
 
 
@@ -155,7 +155,7 @@ def to_numpy(value):
 
 def add_local_blade_walls(gs, scene, station, lower_y, mu):
     half_z=max(abs(float(z)) for z in station["web_z_mm"])/1000.0
-    rigid=gs.materials.Rigid(rho=7850.0, friction=max(0.01,mu))
+    rigid=gs.materials.Rigid(rho=7850.0, friction=max(0.01,mu), coup_friction=mu, coup_type="ipc_only")
     scene.add_entity(morph=gs.morphs.Box(pos=(0.15,lower_y-0.001,0.0),
         size=(0.40,0.002,2.0*half_z),fixed=True), material=rigid)
     for zw in station["web_z_mm"]:
@@ -187,12 +187,12 @@ def cloth_route(gs, args, params, station, report, x_front):
     entity=report["_scene"].add_entity(morph=morph,material=material)
     # Fail closed rather than silently claim pressure loading/eversion when no
     # nodal API exists. Genesis versions expose different soft-entity methods.
-    update_method=next((n for n in ("set_vertex_positions",) if callable(getattr(entity,n,None))),None)
+    update_method=next((n for n in ("set_verts_pos",) if callable(getattr(entity,n,None))),None)
     report["fem_runtime_api"]={"cloth_material":str(type(material)),"mesh_morph":"Mesh(file=OBJ)",
         "entity_type":str(type(entity)),"available_nodal_update_method":update_method}
     if update_method is None:
         raise RuntimeError("FEM.Cloth entity has no recognized nodal position update API; cannot apply moving eversion kinematics")
-    report["fem_runtime_api"]["pressure_load"]="not applied as a distributed lumen traction; pressure history drives the prescribed kinematic front only"
+    report["fem_runtime_api"]["pressure_load"]="not applied as distributed lumen traction; pressure history drives prescribed kinematic front only"\n    report["fem_runtime_api"]["ipc_required"]="Genesis IPCCouplerOptions plus pyuipc; rigid walls use coup_type=ipc_only"\n    report["fem_runtime_api"]["kinematics"]="set_verts_pos overwrites shell vertex positions at each step; this is prescribed kinematics, not a freely evolving FEM prediction"
     report["fem_runtime_api"]["status"]="cloth_mesh_constructed_but_pressure_structural_coupling_not_verified"
     return entity,vertices,faces,mesh_path,update_method
 
@@ -205,7 +205,7 @@ def make_report(params,args,history,front_rows):
       "title":"R71 Genesis vine-like hollow-tube preflight",
       "status":"NOT_RUN_YET","physical_verdict":"NOT_ASSESSED",
       "model_class":"vine-like hollow/annular eversion kinematic proxy",
-      "primary_model_route":"FEM.Cloth hollow closed surface mesh",
+      "primary_model_route":"FEM.Cloth hollow closed triangular surface mesh with IPC coupler",
       "fallback_route":{"name":"annular MPM particle layers","priority":"degraded fallback only",
         "status":"not_selected","degradation_notice":"If FEM.Cloth cannot build or accept kinematic updates, do not substitute a solid emitter stream. A future annular MPM fallback must explicitly initialize inner/outer annular particle layers."},
       "kinematic_front_final_mm":final_x*1000.0,
@@ -246,7 +246,7 @@ def make_report(params,args,history,front_rows):
       "genesis_non_equivalent_to_abaqus":["FEM.Cloth is a shell/cloth approximation; not the R71 Abaqus continuum/shell model.",
         "Current front law is a one-way pressure-history-to-kinematic-front closure, not two-way fluid-structure coupling.",
         "No verified internal pressure traction is applied to the lumen in this adapter.",
-        "Kinematic inner/outer material-side swap is not a resolved 180-degree fold with finite curvature.",
+        "Kinematic inner/outer material-side swap is not a resolved 180-degree fold with finite curvature.",\n        "set_verts_pos prescribes vertex motion each step; the FEM solver is not predicting the eversion trajectory or internal pressure response.",
         "Proxy wall thickness is numerically thickened relative to natural 0.12 mm film.",
         "Rigid blade walls and Genesis contact/friction are not Abaqus General Contact/SNEG equivalence.",
         "Time compression does not accelerate a real pump or reproduce physical transient."],
