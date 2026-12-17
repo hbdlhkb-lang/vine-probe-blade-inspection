@@ -636,19 +636,31 @@ def _constraint_call(entity, method_name, ids, targets):
     wants_targets = target_param is not None or (
         method_name != "set_vertex_constraints" and len(params) >= 2
     )
-    call_values = [ids, targets] if wants_targets else [ids]
-    # Use positional calls: this tolerates positional-only parameters and API
-    # releases whose parameter names differ while preserving inspected arity.
+    selected = [idx_param]
+    if wants_targets:
+        selected.append(target_param if target_param is not None else
+                        next((p for p in params if p is not idx_param), None))
+    if any(p is None for p in selected):
+        raise RuntimeError(f"Cannot map parameters for {method_name}{sig}")
+
+    def invoke(values):
+        positional, keyword = [], {}
+        for parameter, value in zip(selected, values):
+            if parameter.kind == inspect.Parameter.KEYWORD_ONLY:
+                keyword[parameter.name] = value
+            else:
+                positional.append(value)
+        return fn(*positional, **keyword)
+
     try:
-        fn(*call_values)
+        invoke([ids, targets] if wants_targets else [ids])
     except Exception as first_error:
         try:
             import torch
             device = "cuda:0" if torch.cuda.is_available() else "cpu"
             tensor_ids = torch.as_tensor(ids, dtype=torch.long, device=device)
             tensor_targets = torch.as_tensor(targets, dtype=torch.float32, device=device)
-            tensor_values = [tensor_ids, tensor_targets] if wants_targets else [tensor_ids]
-            fn(*tensor_values)
+            invoke([tensor_ids, tensor_targets] if wants_targets else [tensor_ids])
         except Exception as second_error:
             raise RuntimeError(
                 f"{method_name}{sig} rejected NumPy ({type(first_error).__name__}: {first_error}) "
