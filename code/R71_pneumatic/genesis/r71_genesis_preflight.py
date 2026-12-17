@@ -192,7 +192,7 @@ def cloth_route(gs, args, params, station, report, x_front):
         "entity_type":str(type(entity)),"available_nodal_update_method":update_method}
     if update_method is None:
         raise RuntimeError("FEM.Cloth entity has no recognized nodal position update API; cannot apply moving eversion kinematics")
-    report["fem_runtime_api"]["pressure_load"]="not available through this adapter; pressure represented by CSV-integrated front only"
+    report["fem_runtime_api"]["pressure_load"]="not applied as a distributed lumen traction; pressure history drives the prescribed kinematic front only"
     report["fem_runtime_api"]["status"]="cloth_mesh_constructed_but_pressure_structural_coupling_not_verified"
     return entity,vertices,faces,mesh_path,update_method
 
