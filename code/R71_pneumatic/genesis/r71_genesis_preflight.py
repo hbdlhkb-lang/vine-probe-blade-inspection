@@ -286,13 +286,27 @@ def main():
     obj_path=OUT_DIR/"r71_vine_hollow_shell.obj"
     report_path.write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
     # CSV front is available even if Genesis FEM API compatibility fails.
+    station=params["stations"][args.station]
+    od_m=float(params["tube"]["nominal_diameter_mm"])/1000.0
+    proxy_id_m=max(0.001,od_m-2.0*PROXY_WALL_MM/1000.0)
+    tube_length=max(0.25,min(0.60,front_rows[-1]["x_front_m"]+0.05))
+    base_verts,base_faces=hollow_tube_surface(od_m,proxy_id_m,tube_length)
+    ro=od_m/2.0; ri=float(params["tube"]["natural_diameter_mm"])/2000.0
+    proxy_ri=ro-PROXY_WALL_MM/1000.0
+    y_lower=-(float(params["tube"]["R_mm"])+0.30)/1000.0
+    half_z=max(abs(float(z)) for z in station["web_z_mm"])/1000.0
     rows=[]; prev=-math.inf
     for r in front_rows:
         x=r["x_front_m"]*1000.0
         monotonic=(x>=prev-1e-10)
+        mapped=kinematic_eversion_map(base_verts,r["x_front_m"],ro,ri,ro,proxy_ri)
+        min_y=float(np.min(mapped[:,1])); max_y=float(np.max(mapped[:,1]))
+        near_lower=np.abs(mapped[:,1]-y_lower)<=2.0*PROXY_WALL_MM/1000.0
+        near_web=np.minimum(np.abs(mapped[:,2]-half_z),np.abs(mapped[:,2]+half_z))<=2.0*PROXY_WALL_MM/1000.0
+        contact=float(np.count_nonzero(near_lower|near_web)/len(mapped))
         rows.append({"step":r["step"],"time_s":r["time_s"],"p_gauge_kPa":r["p_gauge_kPa"],
           "x_front_mm":x,"front_monotonic":int(monotonic),"eversion_proxy_front_mm":x,
-          "tip_x_mm":x,"min_y_mm":None,"max_y_mm":None,"contact_proxy":None})
+          "tip_x_mm":x,"min_y_mm":min_y*1000.0,"max_y_mm":max_y*1000.0,"contact_proxy":contact})
         prev=x
     fields=("step","time_s","p_gauge_kPa","x_front_mm","front_monotonic",
       "eversion_proxy_front_mm","tip_x_mm","min_y_mm","max_y_mm","contact_proxy")
