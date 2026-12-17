@@ -1,8 +1,17 @@
-# R71 Genesis 1.6 — U-fold FEM.Cloth + IPC hybrid proxy
+# R71 Genesis 1.6 — conservative single-shell FEM.Cloth + IPC fallback
 
-## Run on Windows
+## Why this revision is a downgrade
 
-From the repository root:
+The prior U-turn shell failed during scene.build():
+- IPC reported cloth self-distance 7.92e-05 m below its reported thickness distance 2.4e-04 m.
+- Four rigid cavity boxes intersected at their corners.
+- Genesis did not initialize a valid UIPC world, so zero solver steps completed.
+
+This revision removes the U-turn geometry entirely for the first recovery run. It is deliberately a single open-ended cylindrical shell with a fixed tail-ring constraint. Do not describe this fallback as vine eversion or U-fold simulation.
+
+## Windows run
+
+From repository root:
 
 ~~~bat
 D:\Genesis\venv\Scripts\python.exe -m py_compile code\R71_pneumatic\genesis\r71_genesis_cloth.py code\R71_pneumatic\genesis\r71_cloth_check.py
@@ -11,61 +20,66 @@ D:\Genesis\venv\Scripts\python.exe code\R71_pneumatic\genesis\r71_cloth_check.py
 D:\Genesis\venv\Scripts\python.exe code\R71_pneumatic\genesis\r71_genesis_cloth.py --duration-s 20.7 --steps 207
 ~~~
 
-The script expects the real six-column OpenModelica history at:
+The run reads the actual six-column source file:
 code/R71_pneumatic/openmodelica/R71_gas_boundary.csv
 
-The default solver step is 0.0002 s. If --time-compression is omitted, the code derives the compression factor as solver_dt / source_sample_interval. With the default 207 steps over 20.7 source seconds, the numerical replay is compressed to 0.0414 s; this is not the physical pump supply duration. Use --steps 2070 for finer source-history sampling. The chosen factor and solver dt are written to report.json.
+If it is elsewhere, add --gas-csv D:\path\R71_gas_boundary.csv. The code never synthesizes a replacement CSV.
 
-If the local CSV is elsewhere, pass --gas-csv D:\path\R71_gas_boundary.csv. It will stop on a missing or malformed source file. No synthetic gas history is generated.
+## Geometry and IPC recovery changes
 
-## Five difficult parts — what is and is not implemented
+1. U-fold and inner/outer return sleeve are removed from the active run. The previous fold's 79.2 μm self-distance failed the UIPC thickness-distance sanity check.
+2. Active membrane is one open-ended cylindrical midsurface mesh. FEM.Cloth thickness is 0.12 mm.
+3. Four cavity walls remain fixed Rigid bodies. Top/bottom skins are inset from the webs; webs are shortened vertically. A 0.10 mm clearance is left at each skin/web seam to prevent corner intersection and coplanar contact.
+4. IPCCouplerOptions uses the locally reported Genesis 1.6 option names enable_rigid_rigid_contact=False and enable_rigid_ground_contact=False. Cloth/rigid IPC contact and friction remain enabled.
+5. The code calls scene.build(n_envs=0) before entering the requested step loop. A build exception terminates the run; it does not write a success report.
+6. Tail-ring constraints are attempted with set_vertex_constraints, followed by update_constraint_targets. NumPy arguments are tried first; if rejected, device tensors are tried. The report records each method's signature, acceptance, and error.
+7. Exactly the requested number of scene.step() calls is attempted. Any step failure raises immediately; no completed-run report is written.
 
-| Difficulty | Current implementation | Status |
+## Five difficult parts — implementation status
+
+| Difficulty | This revision | Status |
 |---|---|---|
-| 1. Hollow thin-wall tube | Swept triangulated midsurface around a lumen, with a U-shaped return path; FEM.Cloth thickness 0.12 mm | Real shell surface mesh, but no through-thickness solid and no calibrated R71 C10/D1 material |
-| 2. U-turn fold front | Explicit semicircular fold band; fixed tail ring; FEMEntity set_vertex_constraints and update_constraint_targets are called using inspected method signatures | Kinematic U-fold proxy. Mesh geometry is prescribed/morphed; Genesis does not discover or spontaneously propagate the fold |
-| 3. Gas-pressure coupling | Reads the real 0–20.7 s history; least-squares pressure-to-v_growth gain followed by a first-order lag drives the prescribed front speed | Calibrated input mapping, not a shell pressure traction law or validated gas–membrane constitutive model |
-| 4. Blade cavity/contact | Rigid lower/upper skins and two side webs from station-18m dimensions; IPC contact/friction enabled; gravity -Y | Contact scene is run if local solver accepts it; no verified contact-count extraction |
-| 5. Extend/photo/retract and evidence | Extend, photo hold, prescribed return; CSV, report.json; BatchRenderer-first keyframe attempt with camera fallback | Return is not motor/reel dynamics; camera success depends on installed renderer API |
+| 1. Hollow thin-wall membrane | Open-ended cylindrical midsurface; FEM.Cloth with 0.12 mm thickness | Implemented as a shell surface, not a volumetric solid |
+| 2. U-turn fold front | Removed from active scene; only tail-ring anchoring remains | Not implemented; no U-fold success claim |
+| 3. Pressure/gas coupling | Reads and samples real 0–20.7 s CSV; logs pressure and mass flow | Input history only; no pressure traction or pressure-to-fold actuation |
+| 4. Blade cavity and contact | Four fixed walls, non-overlapping corner layout, IPC cloth/rigid contact | Build/contact solver execution must be confirmed by local run |
+| 5. Extend/photo/retract | Source-history phases are recorded; optional initial/photo/retract/final render attempts | Phases are labels only; no physical extension, camera tracking, or motor retraction |
 
-## Genesis-calculated
+## What Genesis actually calculates if the run completes
 
-If the local run completes, these values come from Genesis:
-- FEM.Cloth shell state after each scene.step().
-- IPC/contact response to the imposed shell geometry.
-- Finite-value check of returned vertex state.
+- scene.build() initializes the FEM.Cloth + IPC scene.
+- The shell FEM state is advanced by each scene.step().
+- Returned shell vertex positions are checked for finite values.
+- The fixed wall bodies and cloth/rigid IPC coupling participate in the solver.
 
-## Assumed or mapped
+The report records completed_steps, the per-step finite-state result, actual set_vertex_constraints / update_constraint_targets acceptance, and rendering outcomes. fold_constraints_accepted is intentionally false, because there is no fold in this fallback. anchor_constraints_accepted reflects the actual return path of both constraint calls.
 
-- U-fold path and fold-front trajectory are prescribed by a kinematic mesh morph.
-- Pressure-to-speed gain is fitted against the supplied OpenModelica v_growth_m_s trace, then filtered by a first-order lag.
-- In default r71-e-proxy mode, a rough E value is derived from C10 only to populate the FEM.Cloth E field. This is not a constitutive equivalence.
-- e-contrast mode uses E_contrast=208 MPa as a separate comparison, not the primary R71 material.
-- Rigid blade cavity is represented using the 18 m station dimensions.
+## Assumptions and limitations
+
+- In default r71-e-proxy mode, an effective E is assigned only to populate the FEM.Cloth API. It is not a C10/D1 Neo-Hookean equivalence.
+- e-contrast mode is a separate 208 MPa comparison, not the R71 baseline.
+- Gas pressure is sampled and written to CSV but is not applied as a shell load.
+- The four rigid walls use station-18m dimensions.
+- Rigid-rigid and rigid-ground contact are disabled because all cavity walls are fixed and should not collide with each other.
 
 ## Cannot be claimed
 
-- Direct pressure traction on shell faces.
-- Fully dynamic, solver-emergent, mass-conserving vine eversion.
-- Material feed/storage or correct membrane mass transport during extension.
-- A validated U-fold topology transition or a physical 180-degree fold mechanism.
-- Measured contact count, camera tracking through a physically simulated growth cycle, or motor-driven retraction.
-- Full blade-scale performance, structural qualification, or physical validation.
+- U-shaped fold, 180-degree eversion, or solver-emergent fold propagation.
+- Pressure-driven growth or validated gas–membrane coupling.
+- Mass-conserving membrane feed/storage.
+- Physical extend/photo/retract behavior or motor dynamics.
+- Measured contact counts, validated blade-scale prediction, or experimental validation.
 
-## Known parameter conflict
+## Known frozen-parameter conflict
 
-The frozen inputs state OD=50 mm and natural ID=48.5 mm, implying 0.75 mm radial wall thickness, while the film thickness is 0.12 mm. The code preserves the explicit R=24.25 mm and 0.12 mm inputs separately and reports the conflict; it does not silently reconcile them.
+OD=50 mm and natural ID=48.5 mm imply 0.75 mm radial thickness, while the frozen film thickness is 0.12 mm. This revision preserves both inputs and does not silently reconcile them.
 
 ## Outputs
 
-Under out/genesis_cloth/:
-- r71_u_fold_thin_shell.obj
+Written under out/genesis_cloth/:
+- r71_single_cylinder_shell.obj
 - r71_cloth_process.csv
 - r71_cloth_report.json
-- keyframe_000_initial.png and phase/final PNGs when the renderer works
+- keyframe_*.png when a renderer succeeds
 
-Read the report's constraint_api, keyframes, degradation, warnings and not_claimable fields. A successful run is not proof of physical eversion.
-
-## Repository note
-
-At the time this revision was prepared, GitHub main exposed only the main branch and the contents API returned 404 for code/R71_pneumatic/openmodelica/R71_gas_boundary.csv. The local copy can still be used with --gas-csv. The CSV itself has not been invented, regenerated, or added to the repository.
+A successful fallback run is a prerequisite for reintroducing a fold, not proof that the vine robot's growth mechanism works.
