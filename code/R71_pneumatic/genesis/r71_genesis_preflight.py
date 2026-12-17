@@ -103,7 +103,7 @@ def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.nd
     station = params["stations"][args.station]
     c10 = float(film["C10_MPa"])
     nu = float(film["nu_contrast"])
-    e_small = 6.0 * c10 * (1.0 + nu)
+    e_small = 4.0 * c10 * (1.0 + nu)
     factor = SOURCE_HISTORY_S / args.duration_s
     abaqus_recommendations = [
             {"risk": "Constitutive scale mismatch", "evidence": "R71 carries C10=50.3 MPa and separate E_contrast=208 MPa; small-strain E from C10 with nu=0.35 is about %.2f MPa." % e_small, "recommendation": "Keep Neo-Hookean C10=50.3 MPa as the primary Abaqus material; label E=208 MPa only as a separate contrast/sensitivity case, not an equivalent material."},
@@ -143,7 +143,7 @@ def make_report(params: dict, args: argparse.Namespace, history: dict[str, np.nd
             {"R71_source": "tube.natural_diameter_mm", "value": tube["natural_diameter_mm"], "Genesis_use": "circular emitter diameter in metres", "limitation": "solid particle stream, no inner lumen"},
             {"R71_source": "gas.growth_mobility_m_s_Pa", "value": gas["growth_mobility_m_s_Pa"], "Genesis_use": "v_raw = mobility*scale*max(p_gauge-p_start,0)", "limitation": "same provisional first-order closure, not measured v(p)"},
             {"R71_source": "gas pump Q(p)", "value": gas["Q_L_min"], "Genesis_use": "OpenModelica mdot history caps speed through q/A", "limitation": "uses source history; compressed timing is not physical pump operation"},
-            {"R71_source": "film.C10_MPa", "value": c10, "Genesis_use": "converted to linear-elastic E=6*C10*(1+nu)", "limitation": "not a Neo-Hookean constitutive identity in Genesis MPM"},
+            {"R71_source": "film.C10_MPa", "value": c10, "Genesis_use": "converted to linear-elastic E=4*C10*(1+nu)", "limitation": "not a Neo-Hookean constitutive identity in Genesis MPM"},
             {"R71_source": "friction.mu", "value": args.mu, "Genesis_use": "rigid-wall and MPM coupling friction proxy", "limitation": "Genesis coupling/contact law differs from Abaqus Coulomb contact"},
             {"R71_source": "station web_z_mm", "value": station["web_z_mm"], "Genesis_use": "finite local rigid web segments", "limitation": "only local height around tube is represented"},
         ],
@@ -213,7 +213,7 @@ def main() -> int:
     tube_d = float(params["tube"]["natural_diameter_mm"]) / 1000.0
     c10_pa = float(params["film"]["C10_MPa"]) * 1e6
     nu = float(params["film"]["nu_contrast"])
-    e_mpm = 6.0 * c10_pa * (1.0 + nu)
+    e_mpm = 4.0 * c10_pa * (1.0 + nu)
     rho = float(params["film"]["density_kg_m3"])
     p_start = float(params["pressure"]["working_gauge_kPa"]) * 1000.0
     mobility = float(params["gas"]["growth_mobility_m_s_Pa"]) * args.mobility_scale
