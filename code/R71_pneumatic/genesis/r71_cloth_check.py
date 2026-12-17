@@ -19,6 +19,8 @@ def static_check():
     required=("coupler_options=","gs.options.IPCCouplerOptions(","enable_rigid_rigid_contact=False",
         "enable_rigid_ground_contact=False","gs.materials.FEM.Cloth(","stable_neohookean",
         "set_verts_pos","scene.add_camera(","camera.render()","scene.build(n_envs=0)","scene.step()",
+        "camera_close","camera_overview","E_proxy_formula","v_growth_pressure_fit_used",
+        "first_order_pressure_lag_model_used","geometry_consistency","motion_is_solver_emergent",
         "gravity=(0.0, -9.81, 0.0)","detach()","cpu()","numpy()","R71_gas_boundary.csv",
         "SINGLE_CYLINDER_FEM_CLOTH_IPC_STEPS_COMPLETED","kinematic_preset_axial_stretch",
         "pressure_used_as_load","skin_web_seam_clearance_m","not_claimable")
@@ -30,11 +32,18 @@ def static_check():
     else: passed.append("legacy ipc_coupler_options spelling absent")
     active=src[src.find("def main_u_fold"):]
     ca,ba,la=active.find("scene.add_camera("),active.find("scene.build(n_envs=0)"),active.find("for k in range(args.steps)")
-    if 0<=ca<ba<la: passed.append("camera registered before build; build precedes trajectory loop")
-    else: errors.append("camera/build/trajectory ordering invalid")
-    if '"pressure_used_as_load":False' in src or '"pressure_used_as_load": False' in src:
-        passed.append("pressure load limitation declared")
-    else: errors.append("pressure must be explicitly marked as not applied")
+    camera_count=active[:ba].count("scene.add_camera(") if ba>=0 else 0
+    if 0<=ca<ba<la and camera_count>=2:
+        passed.append("two cameras registered before build; build precedes trajectory loop")
+    else: errors.append("two-camera/build/trajectory ordering invalid")
+    for marker,label in (
+        ('"pressure_used_as_load":False',"pressure load limitation declared"),
+        ('"v_growth_pressure_fit_used":False',"no v_growth-pressure fit used"),
+        ('"first_order_pressure_lag_model_used":False',"no first-order pressure lag model used"),
+        ('"motion_is_solver_emergent":False',"kinematic motion not solver-emergent"),
+        ('"inconsistency_resolved":False',"OD/ID/thickness conflict retained"),
+    ):
+        (passed if marker in src else errors).append(label if marker in src else "missing report marker: "+label)
     params=json.loads(PARAMS.read_text(encoding="utf-8"))
     expected={("tube","R_mm"):24.25,("tube","film_thickness_mm"):0.12,("tube","nominal_diameter_mm"):50,
         ("tube","natural_diameter_mm"):48.5,("film","C10_MPa"):50.3,("film","E_contrast_MPa"):208,

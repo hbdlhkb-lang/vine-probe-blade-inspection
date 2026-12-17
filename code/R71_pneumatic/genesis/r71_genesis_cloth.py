@@ -680,16 +680,36 @@ def main_u_fold() -> int:
     shell = scene.add_entity(morph=gs.morphs.Mesh(file=str(shell_path)), material=material)
     wall_report = add_blade_walls(gs, scene, params, args.mu)
     # Register once, before build; Genesis 1.6 rejects camera creation after build.
-    camera = None
+    camera_close = None
+    camera_overview = None
     if not args.no_render:
-        camera = scene.add_camera(res=(1280,720), pos=(0.42,0.20,0.42), lookat=(0.10,0.0,0.0), fov=55)
+        # Both cameras are placed inside the cavity, between the two webs.
+        # Close side-oblique view looks across Z so the 48.5 mm-class tube
+        # occupies a useful fraction of the frame instead of a web filling it.
+        camera_close = scene.add_camera(
+            res=(1280, 720),
+            pos=(0.10, 0.060, 0.230),
+            lookat=(0.105, -0.02425, 0.0),
+            fov=22,
+        )
+        # Near top-down overview preserves the full axial extent and provides
+        # a second framing for comparing the complete preset stretch.
+        camera_overview = scene.add_camera(
+            res=(1280, 720),
+            pos=(0.10, 0.38, 0.0),
+            lookat=(0.105, -0.02425, 0.0),
+            fov=58,
+        )
     scene.build(n_envs=0)
     initial = to_numpy(shell.get_verts_pos()).copy()
     x_anchor, x_front_initial = float(np.min(initial[:,0])), float(np.max(initial[:,0]))
     scale_max = 1.50
     rows, frames, step_errors = [], [], []
-    if camera is not None:
-        frames.append({"phase":"initial", **save_camera_frame(camera, OUT_DIR/"keyframe_000_initial.png")})
+    if camera_close is not None:
+        frames.append({"phase":"initial", "view":"close_side_oblique",
+            **save_camera_frame(camera_close, OUT_DIR/"keyframe_000_initial.png")})
+        frames.append({"phase":"initial", "view":"top_down_overview",
+            **save_camera_frame(camera_overview, OUT_DIR/"keyframe_000_initial_overview.png")})
     for k in range(args.steps):
         source_time = args.duration_s*k/max(args.steps-1,1)
         pressure = float(np.interp(source_time,gas["time_s"],gas["p_gauge_Pa"]))
@@ -723,7 +743,7 @@ def main_u_fold() -> int:
             "genesis_vertex_state_finite":finite,"set_verts_pos_applied":True,
             "vertex_constraints_used":False,"pressure_used_as_load":False,"contact_count":"",
         })
-        if camera is not None:
+        if camera_close is not None:
             for frame_step,tag in (
                 (max(1,int(args.steps*0.34)),"extend_mid"),
                 (max(1,int(args.steps*0.68)),"photo"),
@@ -731,7 +751,11 @@ def main_u_fold() -> int:
                 (args.steps,"final"),
             ):
                 if k+1==frame_step:
-                    frames.append({"phase":tag,"step":k+1,**save_camera_frame(camera,OUT_DIR/f"keyframe_{k+1:04d}_{tag}.png")})
+                    frames.append({"phase":tag,"view":"close_side_oblique","step":k+1,
+                        **save_camera_frame(camera_close,OUT_DIR/f"keyframe_{k+1:04d}_{tag}.png")})
+                    if tag=="final":
+                        frames.append({"phase":tag,"view":"top_down_overview","step":k+1,
+                            **save_camera_frame(camera_overview,OUT_DIR/f"keyframe_{k+1:04d}_{tag}_overview.png")})
     csv_path=OUT_DIR/"r71_cloth_process.csv"
     with csv_path.open("w",newline="",encoding="utf-8") as stream:
         writer=csv.DictWriter(stream,fieldnames=list(rows[0].keys())); writer.writeheader(); writer.writerows(rows)
@@ -740,7 +764,17 @@ def main_u_fold() -> int:
         "status":"SINGLE_CYLINDER_FEM_CLOTH_IPC_STEPS_COMPLETED",
         "genesis_version":getattr(gs,"__version__","unknown"),
         "requested_steps":args.steps,"completed_steps":len(rows),"solver_step_s":solver_dt,
-        "material":{"mode":material_label,"E_Pa":young,"nu":nu,"rho_kg_m3":film["density_kg_m3"],"thickness_m":thickness,"C10_D1_directly_used":False},
+        "material":{
+            "mode":material_label,"E_Pa":young,"nu":nu,"rho_kg_m3":film["density_kg_m3"],
+            "thickness_m":thickness,"C10_D1_directly_used":False,
+            "E_mapping_note":(
+                "For r71-e-proxy only, code sets E_proxy=2*C10*(1+nu). "
+                "This is an explicit numerical proxy used to populate FEM.Cloth.E, "
+                "not a constitutive equivalence or a direct C10/D1 implementation."
+            ),
+            "C10_input_MPa":float(film["C10_MPa"]),
+            "E_proxy_formula":"E_proxy_MPa = 2 * C10_MPa * (1 + nu)",
+        },
         "geometry":{
             "type":"single open-ended cylindrical thin shell; no U-turn return sleeve",
             "vertices":int(len(vertices)),"triangles":int(len(faces)),"tube_radius_m":radius,
@@ -752,7 +786,12 @@ def main_u_fold() -> int:
         "gas_history":{"csv":str(args.gas_csv),"rows":int(len(gas["time_s"])),
             "source_span_s":[float(gas["time_s"][0]),float(gas["time_s"][-1])],
             "time_compression_factor":time_compression,"simulation_duration_s":len(rows)*solver_dt,
-            "pressure_used_as_load":False,"pressure_history_role":"sampled and logged only; does not drive the preset trajectory"},
+            "real_source_history_duration_s":20.7,
+            "pressure_used_as_load":False,
+            "pressure_history_role":"sampled and logged only; does not drive the preset trajectory",
+            "v_growth_usage":"CSV input/reference signal only; not used to set shell coordinates or front motion",
+            "v_growth_pressure_fit_used":False,"first_order_pressure_lag_model_used":False,
+            "pressure_growth_bidirectional_coupling_claim":False},
         "phases":{"extend":"preset axial mesh stretch scale 1.0 to 1.5",
             "photo":"preset hold at scale 1.5; camera keyframe",
             "retract":"preset reverse axial mesh stretch scale 1.5 to 1.0",
@@ -780,12 +819,34 @@ def main_u_fold() -> int:
             "kinematic_setter_used_each_step":True,"fold_constraints_accepted":False,"anchor_constraints_accepted":False},
         "trajectory":{"mode":"kinematic_preset_axial_stretch","maximum_scale":scale_max,
             "initial_front_x_m":x_front_initial,"final_front_x_m":float(np.max(to_numpy(shell.get_verts_pos())[:,0])),
-            "setter":"FEMEntity.set_verts_pos"},
+            "setter":"FEMEntity.set_verts_pos","motion_is_solver_emergent":False,
+            "motion_is_pressure_driven":False,"motion_is_material_feed":False},
+        "camera_setup":{
+            "registered_before_scene_build":True,
+            "primary_close_view":{"position_m":[0.10,0.060,0.230],"lookat_m":[0.105,-0.02425,0.0],"fov_deg":22,
+                "description":"inside-cavity side-oblique close-up; tube axis and cross-section emphasized"},
+            "secondary_overview":{"position_m":[0.10,0.38,0.0],"lookat_m":[0.105,-0.02425,0.0],"fov_deg":58,
+                "description":"inside-cavity near top-down overview of full axial extent"},
+            "wall_material_changed":False,
+            "rendering_only_change":True,
+        },
+        "geometry_consistency":{
+            "nominal_OD_mm":float(tube["nominal_diameter_mm"]),
+            "natural_ID_mm":float(tube["natural_diameter_mm"]),
+            "OD_ID_implied_radial_thickness_mm":(float(tube["nominal_diameter_mm"])-float(tube["natural_diameter_mm"]))/2.0,
+            "film_thickness_parameter_mm":float(tube["film_thickness_mm"]),
+            "inconsistency_resolved":False,
+            "note":"50 mm OD and 48.5 mm natural ID imply 0.75 mm radial thickness, inconsistent with the 0.12 mm film parameter; neither value is silently changed.",
+        },
         "keyframes":frames,"step_errors":step_errors,
         "outputs":{"shell_obj":str(shell_path),"process_csv":str(csv_path),"report_json":str(OUT_DIR/"r71_cloth_report.json")},
         "warnings":["Only the single-shell FEM.Cloth+IPC scene and prescribed coordinate trajectory ran.",
             "Visible extend/photo/retract is kinematic axial stretching, not eversion, pressure actuation, or motor dynamics.",
-            "IPC vertex constraints are not supported and are not called.",
+            "FEM.Cloth/IPC contact solving and set_verts_pos kinematic coordinate overrides are distinct operations; the setter is not a contact constraint.",
+            "No v_growth-versus-pressure least-squares fit or first-order pressure-lag model is used to drive the trajectory.",
+            "Pressure is sampled/logged only; there is no pressure-to-front or bidirectional gas-membrane coupling.",
+            "Time compression maps a 20.7 s source history onto the shorter solver clock; it does not accelerate the real pump.",
+            "E_proxy=2*C10*(1+nu) is a numerical FEM.Cloth input mapping only, not a constitutive equivalence.",
             "OD=50 mm and natural ID=48.5 mm imply 0.75 mm radial thickness, conflicting with 0.12 mm film."],
     }
     (OUT_DIR/"r71_cloth_report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding="utf-8")
