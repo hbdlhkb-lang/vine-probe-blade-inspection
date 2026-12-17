@@ -85,7 +85,7 @@ analysis; this C3 pass does not rebuild the model in Abaqus/Standard.
 - Ambient absolute pressure 0.101325 MPa; initial fluid pressure is 0.0 gauge. Abaqus PCAV is gauge pressure: raw PCAV must start at 0.0 MPa gauge and rise; total absolute pressure = 0.101325 MPa ambient + PCAV, so absolute pressure starts at 0.101325 MPa and rises.
 - One actuation only: one *FLUID INFLATOR mass-flow path. No competing *FLUID PRESSURE,
   *FLUID FLUX or DOF-8 pressure boundary.
-- Official ideal-gas syntax is *FLUID BEHAVIOR, NAME=R71_IDEAL_AIR plus *MOLECULAR WEIGHT.
+- Official ideal-gas syntax is *FLUID BEHAVIOR, NAME=R71_IDEAL_AIR plus *MOLECULAR WEIGHT; cavity is explicitly ADIABATIC.
   Do not write TYPE=GAS or IDEALGAS on *FLUID BEHAVIOR.
   SIMULIA references:
   - https://docs.software.vt.edu/abaqusv2025/English/SIMACAEKEYRefMap/simakey-r-fluidbehavior.htm
