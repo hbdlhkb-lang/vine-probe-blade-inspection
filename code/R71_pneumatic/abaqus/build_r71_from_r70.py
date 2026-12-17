@@ -35,7 +35,7 @@ def main():
     p["solver"]["duration_sensitivity_s"]=[0.3,1.0,3.0]
     p["solver"]["time_mapping_note"]="Numerical time mapping only; not physical pump flow. Compare all three durations and pass energy gates."
     p["solver"]["duration_classification"]="数值假设"
-    p.setdefault("gas",{})["time_compression_classification"]="数值假设：0.3s/69x仅历史基准，不是物理供流曲线"
+    p.setdefault("gas",{}).update({"time_compression_classification":"数值假设：0.3s/69x仅历史基准，不是物理供流曲线","growth_mobility_m_s_Pa":1e-5,"growth_mobility_sensitivity_multipliers":[0.5,1.0,2.0],"growth_mobility_status":"一阶数值闭合系统级估算；非实测本构；非双向强耦合；待台架v(p)回填"})
     p["pressure"]["p_set_kPa"]=13.79
     with open(os.path.join(work,"v1_params.json"),"w",encoding="utf-8") as f: json.dump(p,f,indent=2)
     i=src.index("def _define_material(m, P):"); j=src.index("\ndef _build_and_run():",i)
