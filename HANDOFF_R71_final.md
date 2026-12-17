@@ -73,9 +73,10 @@ Verdict: **已改**. The numerical mobility value itself is unchanged.
 - Official Abaqus ideal-gas form remains *FLUID BEHAVIOR, NAME=R71_IDEAL_AIR plus *MOLECULAR WEIGHT. Do not add TYPE=GAS or IDEALGAS to *FLUID BEHAVIOR.
 - N-mm-tonne-s: universal R=8314 N·mm/(mol·K); MW=2.897e-5 tonne/mol; pressure MPa; mass tonne; flow tonne/s.
 - ABSOLUTE ZERO=-273.15 is used with the Celsius input scale in the Abaqus deck. The Modelica/export CSV remains Kelvin; patcher converts 293.15 K to 20.0 degC for the initial cavity temperature and Fluid Inflator table. Do not pass 293.15 as Celsius.
-- Ambient absolute pressure is 0.101325 MPa; initial fluid pressure is 0.0 gauge. The ODB PCAV history must start at 0.101325 MPa absolute and rise. If the installed Abaqus version reports a different PCAV convention, stop and resolve the convention rather than bypassing the gate.
+- Ambient absolute pressure is 0.101325 MPa; initial fluid pressure is 0.0 gauge. Important correction to the requested check: official Abaqus defines PCAV as hydrostatic fluid **gauge** pressure. Therefore raw PCAV must start at 0.0 MPa gauge and rise; total absolute pressure is ambient + PCAV, so it starts at 0.101325 MPa absolute and rises. The extractor enforces this gauge/absolute relationship. Do not compare raw PCAV directly with 0.101325 MPa.
 
 SIMULIA references:
+- PCAV is explicitly documented as gauge pressure; total pressure = ambient + PCAV: https://docs.software.vt.edu/abaqusv2026/English/SIMACAEOUTRefMap/simaout-c-exp-nodalvariables.htm
 - Fluid Behavior: https://docs.software.vt.edu/abaqusv2025/English/SIMACAEKEYRefMap/simakey-r-fluidbehavior.htm
 - Fluid cavities: https://docs.software.vt.edu/abaqusv2026/English/SIMACAEANLRefMap/simaanl-c-fluidcavities.htm
 - Fluid cavity keyword: https://docs.software.vt.edu/abaqusv2026/English/SIMACAEKEYRefMap/simakey-r-fluidcavity.htm
@@ -86,7 +87,7 @@ SIMULIA references:
 
 1. CVOL exists and is strictly positive throughout.
 2. CMASS exists, is monotonically nondecreasing, and final CMASS exceeds initial CMASS.
-3. PCAV exists and first value is 0.101325 MPa absolute within tolerance.
+3. PCAV exists and starts at 0.0 MPa gauge; derived total pressure ambient+PCAV starts at 0.0 MPa gauge (derived total pressure starts at 0.101325 MPa absolute) and PCAV rises.
 4. ALLKE/ALLIE and ALLAE/ALLIE both exist; missing history is FAIL. Both ratios must be <5% (prefer <2%).
 
 Extractor writes explicit flags for each gas-history gate and raises a nonzero failure if the gas history or energy history fails. Check the generated ODB history region keys in the installed Abaqus release; if the expected variables are absent, the run is a FAIL until the output request is corrected.
@@ -187,7 +188,7 @@ If the extractor exits FAIL, do not proceed to friction sweep. First resolve mis
 1. No local Abaqus or OpenModelica run was performed in C3. Code changes and command paths have been statically reviewed only.
 2. R70 CAE export and four-face fluid-cavity closure must be confirmed in the actual Abaqus release. Geometry wall generator output is a local rectangular approximation, not imported blade CAD.
 3. Confirm generated assembly-level rigid S4R shell walls, shell section scope, rigid-body reference nodes, SNEG contact side, and General Contact behavior.
-4. PCAV absolute-vs-gauge convention and exact history region variable names must be verified. The extractor deliberately fails if the expected PCAV/CVOL/CMASS/energy checks cannot be established.
+4. PCAV gauge-vs-absolute convention is now grounded in the official output definition: raw PCAV is gauge, and absolute total pressure is ambient+PCAV. WorkBuddy must still verify actual history values/region names; extractor fails if the expected PCAV/CVOL/CMASS/energy checks cannot be established.
 5. Explicit duration sensitivity is a numerical acceleration study. No result from a 6.9x/20.7x/69x time mapping is automatically a physical pump transient.
 6. Growth mobility, pump volumetric-flow reference density, friction, membrane isotropic effective proxy, and wall thickness remain assumptions requiring bench/datasheet validation.
 7. Fold tracking remains a bounding-box envelope, not a verified exact 180-degree fold trace.
