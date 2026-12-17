@@ -690,7 +690,7 @@ def main_u_fold() -> int:
             res=(1280, 720),
             pos=(0.10, 0.060, 0.230),
             lookat=(0.105, -0.02425, 0.0),
-            fov=22,
+            fov=50,
         )
         # Near top-down overview preserves the full axial extent and provides
         # a second framing for comparing the complete preset stretch.
@@ -823,7 +823,7 @@ def main_u_fold() -> int:
             "motion_is_pressure_driven":False,"motion_is_material_feed":False},
         "camera_setup":{
             "registered_before_scene_build":True,
-            "primary_close_view":{"position_m":[0.10,0.060,0.230],"lookat_m":[0.105,-0.02425,0.0],"fov_deg":22,
+            "primary_close_view":{"position_m":[0.10,0.060,0.230],"lookat_m":[0.105,-0.02425,0.0],"fov_deg":50,
                 "description":"inside-cavity side-oblique close-up; tube axis and cross-section emphasized"},
             "secondary_overview":{"position_m":[0.10,0.38,0.0],"lookat_m":[0.105,-0.02425,0.0],"fov_deg":58,
                 "description":"inside-cavity near top-down overview of full axial extent"},

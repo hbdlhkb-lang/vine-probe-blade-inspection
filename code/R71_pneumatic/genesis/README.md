@@ -4,7 +4,7 @@
 
 The 207-step FEM.Cloth+IPC trajectory, scene geometry, wall layout, solver settings, and kinematic schedule are unchanged. This revision changes camera framing only:
 - Two cameras are registered before `scene.build(n_envs=0)`.
-- The primary camera is an inside-cavity side-oblique close-up, looking across the cavity width toward the tube. It is intended to make both the tube cross-section and axial extent legible.
+- The primary camera is an inside-cavity side-oblique close-up, looking across the cavity width toward the tube. It is intended to make both the tube cross-section and the full axial extent legible in the 16:9 frame.
 - A second inside-cavity near top-down camera gives an overview of the full axial extent.
 - The five existing close-up keyframe names are retained; additional overview images are saved for initial and final states.
 - Wall material/color and IPC settings are not changed. Camera rendering is observational only and does not affect the 207 solver steps.
