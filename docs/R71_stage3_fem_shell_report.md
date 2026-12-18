@@ -88,7 +88,7 @@ The 1.5 s CSV must explicitly compare step 0 and step 1 for:
 - `p_applied_Pa` (the pressure actually used for that step) and `p_gauge_Pa` (post-step gas state);
 - `V_axial_control_m3`;
 - `Q_free_air_L_min`;
-- the stable-ID mapping error.
+- `material_mapping_max_error_m` and `force_mapping_max_error_m` (stable material map and live IPC force-buffer map).
 
 A step-1 lip displacement cannot be accepted as physical unless the zero-load gate passes and the live material correspondence is bijective. The initial ambient gauge pressure is normalized to exactly 0 when its floating-point residual is below 1e-8 Pa. The CSV includes `p_applied_Pa` separately from the post-step `p_gauge_Pa`, so step 1 cannot be misread as having been driven by pressure calculated after the step. The CSV is the decision artifact; do not infer a successful 1.5 s run from a successful compile or selfcheck.
 
