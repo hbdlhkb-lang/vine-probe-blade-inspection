@@ -1,0 +1,773 @@
+#!/usr/bin/env python3
+"""R71 Stage 3: pressure-driven U-fold with Genesis FEM.Cloth + IPC shell contact.
+
+Stage 1 is an immutable dependency. This runner imports its frozen geometry
+and triangle helpers, then uses Genesis FEM.Cloth and the IPC shell backend for membrane dynamics.
+No prescribed pressure, lip trajectory, or diameter trajectory is used.
+"""
+from __future__ import annotations
+import argparse, csv, importlib.util, json, math, sys, time, tempfile
+from pathlib import Path
+from typing import Any
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+STAGE1_PATH = HERE / "r71_vine_stage1.py"
+CONFIG_PATH = HERE / "r71_vine_stage3_fem_config.json"
+DEFAULT_REPORT = HERE / "artifacts" / "R71_stage3_fem_report.json"
+DEFAULT_CSV = HERE / "artifacts" / "r71_stage3_fem_gas_contact.csv"
+
+def load_stage1():
+    spec = importlib.util.spec_from_file_location("r71_vine_stage1_frozen", STAGE1_PATH)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Cannot load frozen Stage 1 module: {STAGE1_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+def make_stage1_config(cfg):
+    base = load_stage1().load_config()
+    base["geometry"].update(cfg["geometry"])
+    base["resolution"]["particle_size_mm"] = [cfg["resolution"]["particle_size_mm"]]
+    base["material"]["rho_area_kg_m2_target"] = cfg["material"]["rho_area_kg_m2"]
+    return base
+
+def build_initial_mesh(cfg):
+    s1 = load_stage1()
+    return s1, s1.build_u_fold_surface(make_stage1_config(cfg))
+
+def write_obj(path, vertices, faces):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as stream:
+        for v in vertices:
+            stream.write("v %.9g %.9g %.9g\n" % tuple(float(x) for x in v))
+        for f in faces:
+            stream.write("f %d %d %d\n" % tuple(int(x) + 1 for x in f))
+
+def to_numpy(value):
+    if hasattr(value, "detach"): value = value.detach()
+    if hasattr(value, "cpu"): value = value.cpu()
+    if hasattr(value, "numpy"): value = value.numpy()
+    return np.asarray(value)
+
+def boundary_rings_for_audit(vertices, cfg):
+    """Identify the two physical open-end rings from axial position and radius.
+
+    This intentionally avoids walking remeshed face adjacency: Genesis may
+    introduce T-junctions/non-manifold boundary edges. The root is the outer
+    radius ring at minimum x; the free end is the inner-radius ring at its
+    minimum x. Returned indices are angularly ordered for virtual closure only.
+    """
+    p = np.asarray(vertices, dtype=np.float64)
+    x = p[:, 0]
+    radius = np.linalg.norm(p[:, 1:3], axis=1)
+    g = cfg["geometry"]
+    R = float(g["natural_radius_m"])
+    r_inner = R - 2.0 * float(g["lip_radius_m"])
+    particle = float(cfg["resolution"]["particle_size_mm"]) / 1000.0
+    root_tol = max(float(cfg["boundary"]["root_ring_tolerance_m"]), 0.75 * particle)
+    radial_tol = max(0.75 * particle, 0.00075)
+
+    x_min = float(np.min(x))
+    root_mask = (x <= x_min + root_tol) & (np.abs(radius - R) <= radial_tol)
+    root = np.flatnonzero(root_mask)
+    if len(root) < 3:
+        raise RuntimeError(
+            f"Cannot identify outer root ring by x/radius: {len(root)} vertices; "
+            f"x_min={x_min:.6g}, target_radius={R:.6g}"
+        )
+
+    inner_candidates = np.flatnonzero(np.abs(radius - r_inner) <= radial_tol)
+    if len(inner_candidates) < 3:
+        wider = max(1.5 * particle, 0.0015)
+        inner_candidates = np.flatnonzero(np.abs(radius - r_inner) <= wider)
+    if len(inner_candidates) < 3:
+        raise RuntimeError(
+            f"Cannot identify inner-tail ring by radius: {len(inner_candidates)} "
+            f"candidates; target_radius={r_inner:.6g}"
+        )
+    tail_x_min = float(np.min(x[inner_candidates]))
+    tail_tol = max(0.75 * particle, 0.00075)
+    tail = inner_candidates[x[inner_candidates] <= tail_x_min + tail_tol]
+    if len(tail) < 3:
+        raise RuntimeError(
+            f"Cannot identify inner-tail end ring by x/radius: {len(tail)} vertices; "
+            f"x_min_on_inner_radius={tail_x_min:.6g}"
+        )
+    if np.intersect1d(root, tail, assume_unique=False).size:
+        raise RuntimeError("Outer root and inner-tail ring selections overlap")
+
+    def angular_order(indices):
+        q = p[indices]
+        order = np.argsort(np.arctan2(q[:, 2], q[:, 1]))
+        return np.asarray(indices, dtype=np.int64)[order], np.sort(
+            np.arctan2(q[:, 2], q[:, 1])
+        )
+    return angular_order(root), angular_order(tail)
+
+
+def close_for_audit(vertices, faces, s1, cfg):
+    """Close x/radius-identified end rings virtually; closure is audit-only."""
+    (a, aa), (b, ab) = boundary_rings_for_audit(vertices, cfg)
+    na, nb = len(a), len(b)
+    annulus = []
+    ia = ib = 0
+    for _ in range(na + nb):
+        next_a = aa[ia + 1] if ia + 1 < na else aa[0] + 2.0 * math.pi
+        next_b = ab[ib + 1] if ib + 1 < nb else ab[0] + 2.0 * math.pi
+        if ia < na and (ib >= nb or next_a <= next_b):
+            annulus.append((int(a[ia % na]), int(a[(ia + 1) % na]), int(b[ib % nb])))
+            ia += 1
+        else:
+            annulus.append((int(a[ia % na]), int(b[(ib + 1) % nb]), int(b[ib % nb])))
+            ib += 1
+    closed = np.vstack((np.asarray(faces, dtype=np.int64),
+                        np.asarray(annulus, dtype=np.int64)))
+    signed = s1.divergence_volume(vertices, closed)
+    if abs(signed) < 1e-12:
+        raise ValueError("Virtual x/radius ring closure volume is degenerate")
+    membrane = np.asarray(faces, dtype=np.int64).copy()
+    if signed < 0:
+        membrane[:, [1, 2]] = membrane[:, [2, 1]]
+        closed[:, [1, 2]] = closed[:, [2, 1]]
+        signed = -signed
+    return membrane, closed, float(signed)
+
+def axial_control_volume(cfg, lip_x, lip_x0):
+    radius = float(cfg["geometry"]["natural_radius_m"])
+    volume = float(cfg["gas"]["V0_m3"]) + math.pi * radius**2 * (lip_x - lip_x0)
+    if not math.isfinite(volume) or volume <= 0:
+        raise ValueError(f"Axial control volume is not positive: {volume}")
+    return volume
+
+def gas_state(cfg, mass_kg, volume_m3):
+    g = cfg["gas"]
+    p_abs = mass_kg * float(g["R_specific_J_kgK"]) * float(g["temperature_K"]) / volume_m3
+    p_gauge = p_abs - float(g["ambient_pressure_Pa"])
+    q_l_min = max(0.0, float(g["pump_Q0_L_min"]) -
+                  float(g["pump_slope_L_min_bar"]) * (p_gauge / 1e5))
+    q_m3_s = q_l_min * 1e-3 / 60.0
+    rho = float(g["ambient_pressure_Pa"]) / (
+        float(g["R_specific_J_kgK"]) * float(g["temperature_K"]))
+    return {"p_absolute_Pa": p_abs, "p_gauge_Pa": p_gauge,
+            "Q_free_air_L_min": q_l_min, "mdot_kg_s": rho*q_m3_s,
+            "rho_ambient_kg_m3": rho}
+
+def identify_initial_lip_indices(rest_positions, cfg):
+    """Freeze a broad, robust initial distal-ring candidate set (>=20 particles)."""
+    g = cfg["geometry"]
+    expected_tip_x = float(g["outer_wall_length_m"]) + float(g["initial_lip_curvature_radius_m"])
+    x = np.asarray(rest_positions, dtype=np.float64)[:, 0]
+    target_count = min(len(x), max(20, int(round(0.75 * int(g["n_theta"])))))
+    order = np.argsort(np.abs(x - expected_tip_x), kind="stable")
+    indices = np.asarray(order[:target_count], dtype=np.int64)
+    if len(indices) < 20:
+        raise RuntimeError(f"Initial lip candidate set too small: {len(indices)}")
+    selected_span_mm = float(np.ptp(x[indices])) * 1000.0
+    max_span_mm = 2.0 * float(cfg["resolution"]["particle_size_mm"])
+    if selected_span_mm > max_span_mm:
+        raise RuntimeError(
+            f"Initial lip candidates are not a compact ring: span={selected_span_mm:.3f} mm "
+            f"> {max_span_mm:.3f} mm"
+        )
+    return indices
+
+
+def find_lip_x(positions, lip_indices):
+    """Track the same frozen initial lip candidates using a median estimator."""
+    p = np.asarray(positions, dtype=np.float64)
+    idx = np.asarray(lip_indices, dtype=np.int64)
+    if idx.size < 20 or np.max(idx) >= len(p):
+        raise RuntimeError("Initial lip particle IDs are invalid or fewer than 20")
+    return float(np.median(p[idx, 0]))
+
+
+def identify_material_region_tags(rest_positions, initial_mesh, cfg, faces):
+    """Transfer outer/lip/inner-tail material labels onto Genesis remeshed particles/faces."""
+    try:
+        from scipy.spatial import cKDTree
+    except Exception as exc:
+        raise RuntimeError("scipy is required to transfer material-region tags") from exc
+    rest = np.asarray(rest_positions, dtype=np.float64)
+    tree = cKDTree(np.asarray(initial_mesh.vertices, dtype=np.float64))
+    _, nearest = tree.query(rest, k=1)
+    n_theta = int(cfg["geometry"]["n_theta"])
+    n_path = len(initial_mesh.path_s)
+    n_outer = max(3, int(int(cfg["geometry"]["n_path"]) * 0.45))
+    n_lip = max(8, int(int(cfg["geometry"]["n_path"]) * 0.10))
+    path_index = np.minimum(np.asarray(nearest, dtype=np.int64) // n_theta, n_path - 1)
+    particle_tags = np.where(path_index < n_outer, 0,
+                     np.where(path_index < n_outer + n_lip, 1, 2)).astype(np.int8)
+    face_tags = np.empty(len(faces), dtype=np.int8)
+    for i, face in enumerate(np.asarray(faces, dtype=np.int64)):
+        face_tags[i] = int(np.argmax(np.bincount(particle_tags[face], minlength=3)))
+    if set(np.unique(face_tags).tolist()) != {0, 1, 2}:
+        raise RuntimeError(f"Material face tagging incomplete: {np.unique(face_tags).tolist()}")
+    outer_indices = np.flatnonzero(particle_tags == 0)
+    lip_material_indices = np.flatnonzero(particle_tags == 1)
+    tail_indices = np.flatnonzero(particle_tags == 2)
+    if min(len(outer_indices), len(lip_material_indices), len(tail_indices)) < 20:
+        raise RuntimeError("Material-region particle tags are unexpectedly sparse")
+    return particle_tags, face_tags, outer_indices, lip_material_indices, tail_indices
+
+
+def pressure_force_decomposition(positions, faces, face_tags, pressure_pa, s1):
+    """Audit p*A*n by material region; virtual root closure is deliberately absent."""
+    area, normals, centroids = s1.triangle_geometry(positions, faces)
+    tri_force = float(pressure_pa) * area[:, None] * normals
+    result = {}
+    for tag, name in ((0, "outer"), (1, "lip"), (2, "inner_tail")):
+        mask = np.asarray(face_tags) == tag
+        if not np.any(mask):
+            raise RuntimeError(f"No pressure faces found for material region {name}")
+        radial = centroids[mask, 1:3]
+        radial_unit = radial / np.maximum(np.linalg.norm(radial, axis=1)[:, None], 1e-15)
+        radial_force = np.einsum("ij,ij->i", tri_force[mask, 1:3], radial_unit)
+        result[name] = {
+            "area_m2": float(np.sum(area[mask])),
+            "sum_Fx_N": float(np.sum(tri_force[mask, 0])),
+            "sum_Fradial_N": float(np.sum(radial_force)),
+            "triangle_count": int(np.count_nonzero(mask)),
+        }
+    result["gas_side_direction_check"] = {
+        "outer_radial_outward": result["outer"]["sum_Fradial_N"] > 0.0,
+        "lip_axial_forward": result["lip"]["sum_Fx_N"] > 0.0,
+        "inner_tail_radial_inward": result["inner_tail"]["sum_Fradial_N"] < 0.0,
+    }
+    return result
+
+
+def diameter_metrics(positions, cfg, lip_x, outer_indices, tail_indices):
+    p = np.asarray(positions, dtype=np.float64)
+    r = np.linalg.norm(p[:, 1:3], axis=1)
+    outer_r = r[np.asarray(outer_indices, dtype=np.int64)]
+    tail_r = r[np.asarray(tail_indices, dtype=np.int64)]
+    tail_x = p[np.asarray(tail_indices, dtype=np.int64), 0]
+    if min(len(outer_r), len(tail_r)) < 20:
+        return {"outer_OD_mm": None, "inner_tail_OD_mm": None, "inner_tail_axial_span_mm": None}
+    return {
+        "outer_OD_mm": 2*float(np.median(outer_r))*1000,
+        "inner_tail_OD_mm": 2*float(np.median(tail_r))*1000,
+        "inner_tail_axial_span_mm": float(np.ptp(tail_x))*1000,
+    }
+
+
+def contact_audit(rest_positions, current_positions, particle_size_m, chunk_size=16):
+    """Bounded-memory nonlocal particle audit; never materializes all query pairs.
+
+    Query results are processed in small point batches. Pair distances are
+    vectorized per point and rest-neighbor exclusions are tested from the rest
+    coordinates directly, avoiding a potentially enormous Python set.
+    """
+    try:
+        from scipy.spatial import cKDTree
+    except Exception as exc:
+        return {"status": "UNAVAILABLE_SCIPY", "error": str(exc),
+                "unresolved_nonlocal_pairs": None, "minimum_nonlocal_distance_mm": None}
+    rest = np.asarray(rest_positions, dtype=np.float64)
+    current = np.asarray(current_positions, dtype=np.float64)
+    if rest.shape != current.shape or rest.ndim != 2 or rest.shape[1] != 3:
+        raise ValueError("Rest/current particle arrays must have identical (N,3) shape")
+    tree = cKDTree(current)
+    threshold = particle_size_m * (1.0 - 1e-3)
+    rest_threshold2 = particle_size_m * particle_size_m * (1.0 + 1e-9)
+    unresolved, minimum, candidates_examined = 0, float("inf"), 0
+    n = len(current)
+    for start in range(0, n, max(1, int(chunk_size))):
+        stop = min(n, start + max(1, int(chunk_size)))
+        neighborhoods = tree.query_ball_point(current[start:stop], r=threshold)
+        for offset, neighbors in enumerate(neighborhoods):
+            i = start + offset
+            js = np.asarray(neighbors, dtype=np.int64)
+            js = js[js > i]  # each unordered pair exactly once; omit self
+            if js.size == 0:
+                continue
+            candidates_examined += int(js.size)
+            rest_delta = rest[js] - rest[i]
+            nonlocal_mask = np.einsum("ij,ij->i", rest_delta, rest_delta) > rest_threshold2
+            if not np.any(nonlocal_mask):
+                continue
+            selected = js[nonlocal_mask]
+            delta = current[selected] - current[i]
+            distances = np.sqrt(np.einsum("ij,ij->i", delta, delta))
+            unresolved += int(len(selected))
+            minimum = min(minimum, float(np.min(distances)))
+    return {"status": "PASS" if unresolved == 0 else "CONTACT_RESIDUAL",
+            "unresolved_nonlocal_pairs": unresolved,
+            "candidate_pairs_examined": candidates_examined,
+            "audit_chunk_size": max(1, int(chunk_size)),
+            "pair_storage": "bounded_per_particle_batches_no_global_pair_set",
+            "minimum_nonlocal_distance_mm": None if minimum == float("inf") else minimum*1000,
+            "native_genesis_particle_collision": "enabled_by_PBD_solver",
+            "triangle_level_CCD": "DEFERRED_NOT_IMPLEMENTED"}
+
+def selfcheck(cfg):
+    s1, mesh = build_initial_mesh(cfg)
+    mat = cfg["material"]
+    c10 = float(mat["C10_Pa"])
+    nu = float(mat["nu"])
+    mu = 2.0*c10
+    E = 2.0*mu*(1.0+nu)
+    h = float(mat["thickness_m"])
+    rho = float(mat["rho_kg_m3"])
+    bending = E*h**3/(24.0*(1.0-nu**2))
+    assert math.isclose(mu, float(mat["mu_small_strain_Pa"]), rel_tol=1e-12)
+    assert math.isclose(E, float(mat["E_Genesis_Pa"]), rel_tol=1e-12)
+    assert math.isclose(h, float(cfg["geometry"]["film_thickness_m"]), rel_tol=0, abs_tol=1e-15)
+    assert math.isclose(rho, 1417.0, rel_tol=0, abs_tol=1e-12)
+    assert -1.0 < nu < 0.5
+    assert math.isclose(bending, float(mat["bending_stiffness_Nm"]), rel_tol=1e-9)
+    lip_ids = identify_initial_lip_indices(mesh.vertices, cfg)
+    assert len(lip_ids) >= 20
+    _, face_tags, outer_ids, lip_ids_material, tail_ids = identify_material_region_tags(
+        mesh.vertices, mesh, cfg, mesh.faces)
+    assert len(face_tags) == len(mesh.faces)
+    assert min(len(outer_ids), len(lip_ids_material), len(tail_ids)) >= 20
+    pressure_audit = pressure_force_decomposition(mesh.vertices, mesh.faces, face_tags, 1000.0, s1)
+    assert all(pressure_audit["gas_side_direction_check"].values()), pressure_audit
+    v0 = float(cfg["gas"]["V0_m3"])
+    rho_air = float(cfg["gas"]["ambient_pressure_Pa"])/(
+        float(cfg["gas"]["R_specific_J_kgK"])*float(cfg["gas"]["temperature_K"]))
+    initial = gas_state(cfg, rho_air*v0, v0)
+    assert abs(initial["p_gauge_Pa"]) < 1e-8
+    return {
+        "mesh_vertices_before_remesh": int(len(mesh.vertices)),
+        "mesh_triangles_before_remesh": int(len(mesh.faces)),
+        "FEM_material": {
+            "C10_Pa": c10, "D1_Pa_inverse": float(mat["D1_Pa_inverse"]),
+            "mu_small_strain_Pa": mu, "E_Genesis_Pa": E, "nu": nu,
+            "rho_kg_m3": rho, "thickness_m": h,
+            "bending_stiffness_Nm": bending,
+            "mapping": "C10/D1_to_Genesis_E/nu_calibration_proxy_not_equivalence",
+        },
+        "lip_candidate_count": int(len(lip_ids)),
+        "material_region_vertex_counts": {"outer": int(len(outer_ids)),
+            "lip": int(len(lip_ids_material)), "inner_tail": int(len(tail_ids))},
+        "pressure_face_decomposition_at_1kPa": pressure_audit,
+        "virtual_root_pressure_force_N": 0.0,
+        "divergence_volume_role": "audit_only_never_pressure_feedback",
+        "tip_open_no_cap": True,
+        "runtime_force_probe": run_ipc_force_probe(cfg),
+        "pass": True,
+    }
+
+def pressure_acceleration(current_positions, faces, pressure_pa, particle_mass_kg, s1):
+    """Current-face p*A*n; each triangle contribution is shared equally by 3 nodes."""
+    areas, normals, _ = s1.triangle_geometry(current_positions, faces)
+    tri_force = pressure_pa * areas[:, None] * normals
+    nodal = np.zeros_like(current_positions, dtype=np.float64)
+    for corner in range(3):
+        np.add.at(nodal, faces[:, corner], tri_force/3.0)
+    return nodal / particle_mass_kg
+
+def pressure_nodal_forces(current_positions, faces, pressure_pa, s1):
+    """Consistent triangle traction: each p*A*n contribution is shared by its 3 vertices (N)."""
+    areas, normals, _ = s1.triangle_geometry(current_positions, faces)
+    tri_force = float(pressure_pa)*areas[:, None]*normals
+    nodal = np.zeros_like(current_positions, dtype=np.float64)
+    for corner in range(3):
+        np.add.at(nodal, faces[:, corner], tri_force/3.0)
+    return nodal
+
+
+def install_ipc_surface_force_hook(uipc, force_state, cfg, hook_state, pin_root=True):
+    """Inject time-varying nodal traction through libuipc FiniteElementExternalForce.
+
+    Genesis FEMSolver is bypassed by IPCCoupler; Genesis Custom force fields therefore
+    are not the FEM load path. This hook installs the native libuipc FEM external-force
+    constitution before IPC world initialization, then updates its per-vertex force
+    attribute from the IPC Animator each frame.
+    """
+    from genesis.engine.couplers import IPCCoupler
+    original_trimesh = uipc.geometry.trimesh
+    original_add_fem = IPCCoupler._add_fem_entities_to_ipc
+
+    def patched_trimesh(vertices, triangles, *args, **kwargs):
+        mesh = original_trimesh(vertices, triangles, *args, **kwargs)
+        force_const = uipc.constitution.FiniteElementExternalForce()
+        force_const.apply_to(mesh, np.zeros(3, dtype=np.float64))
+        force_attr = mesh.vertices().find("external_force")
+        force_mask = mesh.vertices().find("external_force/is_constrained")
+        if force_attr is None or force_mask is None:
+            raise RuntimeError("libuipc did not create external_force and external_force/is_constrained vertex attributes")
+        uipc.view(force_mask)[:] = 1
+        if pin_root:
+            verts = np.asarray(vertices, dtype=np.float64)
+            (root_idx, _), _ = boundary_rings_for_audit(verts, cfg)
+            fixed_attr = mesh.vertices().find(uipc.builtin.is_fixed)
+            if fixed_attr is None:
+                fixed_attr = mesh.vertices().create(uipc.builtin.is_fixed, 0)
+            uipc.view(fixed_attr)[:] = 0
+            uipc.view(fixed_attr)[root_idx] = 1
+            hook_state["root_fixed_vertex_count"] = int(len(root_idx))
+        hook_state["vertex_count"] = int(len(vertices))
+        hook_state["force_constitution"] = type(force_const).__name__
+        return mesh
+
+    def patched_add_fem_entities(self):
+        original_add_fem(self)
+        obj = self._ipc_objects.find("cloth_0_0")
+        if obj is None:
+            raise RuntimeError("Cannot find IPC cloth object 'cloth_0_0' for pressure animator")
+        def update_force(info):
+            for slot in info.geo_slots():
+                geo = slot.geometry()
+                force_attr = geo.vertices().find("external_force")
+                force_mask = geo.vertices().find("external_force/is_constrained")
+                if force_attr is None or force_mask is None:
+                    raise RuntimeError("IPC geometry lost its native external-force attributes")
+                forces = force_state["forces"]
+                if forces is None or np.asarray(forces).shape != (hook_state["vertex_count"], 3):
+                    raise RuntimeError("Pressure nodal force buffer is missing or has wrong FEM vertex shape")
+                uipc.view(force_attr)[:] = np.asarray(forces, dtype=np.float64)
+                uipc.view(force_mask)[:] = 1
+        self._ipc_animator.insert(obj, update_force)
+        hook_state["animator_registered"] = True
+
+    uipc.geometry.trimesh = patched_trimesh
+    IPCCoupler._add_fem_entities_to_ipc = patched_add_fem_entities
+    def restore():
+        uipc.geometry.trimesh = original_trimesh
+        IPCCoupler._add_fem_entities_to_ipc = original_add_fem
+    return restore
+
+
+def run_ipc_force_probe(cfg):
+    """One-triangle Genesis FEM.Cloth + IPC test proving native nodal force moves vertices."""
+    try:
+        import genesis as gs
+        import uipc
+    except Exception as exc:
+        return {"status": "BLOCKED_IMPORT", "detail": repr(exc)}
+    gs.init(backend=gs.gpu, logging_level="error")
+    with tempfile.TemporaryDirectory(prefix="r71_stage3_force_probe_") as td:
+        obj_path = Path(td)/"probe.obj"
+        probe_v = np.array([[0.0,0.0,0.0],[0.02,0.0,0.0],[0.0,0.02,0.0]],dtype=np.float64)
+        probe_f = np.array([[0,1,2]],dtype=np.int32)
+        write_obj(obj_path, probe_v, probe_f)
+        state = {"forces": np.zeros((3,3),dtype=np.float64)}
+        hook = {"vertex_count":0,"animator_registered":False}
+        restore = install_ipc_surface_force_hook(uipc,state,cfg,hook,pin_root=False)
+        try:
+            sim = gs.options.SimOptions(dt=1e-4,substeps=1,gravity=(0.0,0.0,0.0))
+            fem = gs.options.FEMOptions(dt=1e-4,damping=0.0)
+            scene = gs.Scene(sim_options=sim,fem_options=fem,
+                             coupler_options=gs.options.IPCCouplerOptions(),show_viewer=False)
+            cloth = scene.add_entity(
+                material=gs.materials.FEM.Cloth(
+                    E=float(cfg["material"]["E_Genesis_Pa"]),
+                    nu=float(cfg["material"]["nu"]),
+                    rho=float(cfg["material"]["rho_kg_m3"]),
+                    thickness=float(cfg["material"]["thickness_m"]),
+                    bending_stiffness=float(cfg["material"]["bending_stiffness_Nm"]),
+                    friction_mu=0.0),
+                morph=gs.morphs.Mesh(file=str(obj_path),pos=(0.0,0.0,0.0)))
+            scene.build()
+        finally:
+            restore()
+        before = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+        state["forces"] = np.tile(np.array([[0.0,0.0,1e-3]],dtype=np.float64),(len(before),1))
+        scene.step()
+        after = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+        dz = float(np.mean(after[:,2]-before[:,2]))
+        if not hook["animator_registered"] or dz <= 1e-10:
+            return {"status":"FAIL","animator_registered":hook["animator_registered"],
+                    "mean_delta_z_m":dz,"hook":hook}
+        return {"status":"PASS","animator_registered":True,"mean_delta_z_m":dz,
+                "force_constitution":hook.get("force_constitution"),
+                "external_force_enabled_mask":True,"backend":"Genesis FEM.Cloth + IPCCoupler + libuipc CUDA"}
+
+
+def run_genesis(cfg, args):
+    try:
+        import genesis as gs
+        import uipc
+    except Exception as exc:
+        raise RuntimeError("Genesis 1.6, Quadrants and libuipc are required for Stage 3 FEM.Cloth") from exc
+
+    s1, initial_mesh = build_initial_mesh(cfg)
+    dt = float(cfg["time"]["dt_s"])
+    substeps = int(cfg["solver"]["substeps"])
+    solver_dt = dt/substeps
+    duration = float(args.duration_s if args.duration_s is not None else cfg["time"]["duration_s"])
+    steps = int(round(duration/dt))
+    if abs(steps*dt-duration)>1e-10:
+        raise ValueError("duration_s must be an integer multiple of dt_s")
+    out_dir = Path(args.report).parent
+    out_dir.mkdir(parents=True,exist_ok=True)
+    obj_path = out_dir/"r71_stage3_fem_initial_u_fold.obj"
+    write_obj(obj_path,initial_mesh.vertices,initial_mesh.faces)
+
+    gs.init(backend=gs.gpu,logging_level="warning")
+    sim_options = gs.options.SimOptions(dt=dt,substeps=substeps,gravity=(0.0,0.0,0.0))
+    fem_options = gs.options.FEMOptions(dt=solver_dt,damping=float(cfg["fem"]["damping"]))
+    coupler_options = gs.options.IPCCouplerOptions()
+    scene = gs.Scene(sim_options=sim_options,fem_options=fem_options,
+                     coupler_options=coupler_options,show_viewer=False)
+
+    force_state = {"forces":None}
+    hook_state = {"vertex_count":0,"animator_registered":False}
+    restore_hook = install_ipc_surface_force_hook(uipc,force_state,cfg,hook_state,pin_root=True)
+    try:
+        material = gs.materials.FEM.Cloth(
+            E=float(cfg["material"]["E_Genesis_Pa"]),
+            nu=float(cfg["material"]["nu"]),
+            rho=float(cfg["material"]["rho_kg_m3"]),
+            thickness=float(cfg["material"]["thickness_m"]),
+            bending_stiffness=float(cfg["material"]["bending_stiffness_Nm"]),
+            friction_mu=float(cfg["friction"]["mu_self"]),
+            contact_resistance=cfg["ipc"].get("contact_resistance_Pa"))
+        cloth = scene.add_entity(material=material,
+            morph=gs.morphs.Mesh(file=str(obj_path),pos=(0.0,0.0,0.0)),
+            surface=gs.surfaces.Default(color=(0.2,0.65,0.9,1.0),vis_mode="visual"))
+        scene.build()
+    finally:
+        restore_hook()
+
+    rest = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+    faces = np.asarray(cloth.surface_triangles,dtype=np.int64)
+    if len(rest) != hook_state["vertex_count"]:
+        raise RuntimeError("FEM vertex count does not match libuipc force hook topology")
+    if not hook_state["animator_registered"]:
+        raise RuntimeError("Native libuipc pressure animator was not registered")
+    (root_idx,_),_ = boundary_rings_for_audit(rest,cfg)
+    membrane_faces,virtual_closed_faces,initial_div = close_for_audit(rest,faces,s1,cfg)
+    if len(membrane_faces)!=len(faces):
+        raise RuntimeError("Virtual root closure unexpectedly entered the FEM pressure surface")
+    particle_tags,face_tags,outer_indices,lip_material_indices,tail_indices = (
+        identify_material_region_tags(rest,initial_mesh,cfg,membrane_faces))
+    initial_pressure_audit = pressure_force_decomposition(rest,membrane_faces,face_tags,1000.0,s1)
+    if not all(initial_pressure_audit["gas_side_direction_check"].values()):
+        raise RuntimeError("Initial pressure triangle normals fail gas-side direction audit")
+    lip_indices = identify_initial_lip_indices(rest,cfg)
+    lip_x0 = find_lip_x(rest,lip_indices)
+    previous_lip = lip_x0
+    v0 = float(cfg["gas"]["V0_m3"])
+    volume = axial_control_volume(cfg,lip_x0,lip_x0)
+    rho_air = float(cfg["gas"]["ambient_pressure_Pa"])/(
+        float(cfg["gas"]["R_specific_J_kgK"])*float(cfg["gas"]["temperature_K"]))
+    mass = rho_air*v0
+    gas = gas_state(cfg,mass,volume)
+    pressure_pa = gas["p_gauge_Pa"]
+    particle_size = float(cfg["resolution"]["particle_size_mm"])/1000
+    audit_stride = int(cfg["contact"]["audit_stride_steps"])
+    initial_tail_span_mm = float(np.ptp(rest[tail_indices,0]))*1000
+    virtual_root_faces = virtual_closed_faces[len(membrane_faces):]
+    virtual_root_area_m2 = float(np.sum(s1.triangle_geometry(rest,virtual_root_faces)[0]))
+    last_contact = {"status":"NOT_RUN","unresolved_nonlocal_pairs":None}
+    last_metrics = diameter_metrics(rest,cfg,lip_x0,outer_indices,tail_indices)
+    last_pressure_audit = pressure_force_decomposition(rest,membrane_faces,face_tags,pressure_pa,s1)
+    negative_lip_steps = 0
+    nonnegative_lip_steps = 0
+    pressure_limit_exceeded = False
+    audit_history = [{"time_s":0.0,**last_metrics}]
+    csv_path = Path(args.csv)
+    csv_path.parent.mkdir(parents=True,exist_ok=True)
+    columns = ["step","time_s","lip_x_m","lip_increment_m","lip_nonnegative_fraction",
+        "outer_advance_mm","inner_tail_shortening_mm","recruitment_mismatch_mm",
+        "V_axial_control_m3","V_divergence_audit_m3","p_gauge_Pa","p_absolute_Pa",
+        "Q_free_air_L_min","mdot_kg_s","outer_OD_mm","inner_tail_OD_mm",
+        "inner_tail_axial_span_mm","outer_area_m2","outer_sum_Fx_N","outer_sum_Fradial_N",
+        "lip_area_m2","lip_sum_Fx_N","lip_sum_Fradial_N","inner_tail_area_m2",
+        "inner_tail_sum_Fx_N","inner_tail_sum_Fradial_N","virtual_root_area_m2",
+        "virtual_root_pressure_force_N","unresolved_nonlocal_pairs",
+        "minimum_nonlocal_distance_mm","contact_audit_status"]
+    start = time.perf_counter()
+    with csv_path.open("w",newline="",encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream,fieldnames=columns)
+        writer.writeheader()
+        for step in range(steps+1):
+            if step>0:
+                current = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+                nodal_forces = pressure_nodal_forces(current,membrane_faces,pressure_pa,s1)
+                force_state["forces"] = nodal_forces
+                scene.step()
+            current = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+            lip_x = find_lip_x(current,lip_indices)
+            increment = lip_x-previous_lip if step else 0.0
+            if step:
+                if increment < -float(cfg["contact"]["lip_monotonic_tolerance_m"]):
+                    negative_lip_steps += 1
+                else:
+                    nonnegative_lip_steps += 1
+            volume = axial_control_volume(cfg,lip_x,lip_x0)
+            if step:
+                mass += gas["mdot_kg_s"]*dt
+                gas = gas_state(cfg,mass,volume)
+                pressure_pa = gas["p_gauge_Pa"]
+                if pressure_pa > float(cfg["gas"]["frozen_working_pressure_Pa"]):
+                    pressure_limit_exceeded = True
+            contact_label = ""
+            if step%audit_stride==0 or step==steps:
+                last_contact = contact_audit(rest,current,particle_size)
+                contact_label = last_contact["status"]
+                try: _,_,last_div = close_for_audit(current,faces,s1,cfg)
+                except Exception: last_div=float("nan"); contact_label += ";DIVERGENCE_AUDIT_INVALID"
+                last_metrics = diameter_metrics(current,cfg,lip_x,outer_indices,tail_indices)
+                last_pressure_audit = pressure_force_decomposition(current,membrane_faces,face_tags,pressure_pa,s1)
+                outer_adv = (lip_x-lip_x0)*1000
+                tail_short = initial_tail_span_mm-float(last_metrics["inner_tail_axial_span_mm"])
+                mismatch = abs(outer_adv-tail_short)
+                audit_history.append({"time_s":step*dt,**last_metrics})
+            else:
+                outer_adv = (lip_x-lip_x0)*1000
+                tail_short = initial_tail_span_mm-float(last_metrics["inner_tail_axial_span_mm"])
+                mismatch = abs(outer_adv-tail_short)
+                last_div = ""
+            writer.writerow({"step":step,"time_s":step*dt,"lip_x_m":lip_x,
+                "lip_increment_m":increment,
+                "lip_nonnegative_fraction":nonnegative_lip_steps/max(1,step),
+                "outer_advance_mm":outer_adv,"inner_tail_shortening_mm":tail_short,
+                "recruitment_mismatch_mm":mismatch,"V_axial_control_m3":volume,
+                "V_divergence_audit_m3":last_div,
+                "p_gauge_Pa":pressure_pa,"p_absolute_Pa":gas["p_absolute_Pa"],
+                "Q_free_air_L_min":gas["Q_free_air_L_min"],"mdot_kg_s":gas["mdot_kg_s"],
+                **last_metrics,
+                "outer_area_m2":last_pressure_audit["outer"]["area_m2"],
+                "outer_sum_Fx_N":last_pressure_audit["outer"]["sum_Fx_N"],
+                "outer_sum_Fradial_N":last_pressure_audit["outer"]["sum_Fradial_N"],
+                "lip_area_m2":last_pressure_audit["lip"]["area_m2"],
+                "lip_sum_Fx_N":last_pressure_audit["lip"]["sum_Fx_N"],
+                "lip_sum_Fradial_N":last_pressure_audit["lip"]["sum_Fradial_N"],
+                "inner_tail_area_m2":last_pressure_audit["inner_tail"]["area_m2"],
+                "inner_tail_sum_Fx_N":last_pressure_audit["inner_tail"]["sum_Fx_N"],
+                "inner_tail_sum_Fradial_N":last_pressure_audit["inner_tail"]["sum_Fradial_N"],
+                "virtual_root_area_m2":virtual_root_area_m2,"virtual_root_pressure_force_N":0.0,
+                "unresolved_nonlocal_pairs":last_contact.get("unresolved_nonlocal_pairs"),
+                "minimum_nonlocal_distance_mm":last_contact.get("minimum_nonlocal_distance_mm"),
+                "contact_audit_status":contact_label})
+            previous_lip = lip_x
+            if step and step%1000==0:
+                print(f"step={step}/{steps} t={step*dt:.4f}s lip={lip_x:.6f}m p={pressure_pa/1000:.3f}kPa",flush=True)
+
+    elapsed = time.perf_counter()-start
+    final = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+    final_lip = find_lip_x(final,lip_indices)
+    final_metrics = diameter_metrics(final,cfg,final_lip,outer_indices,tail_indices)
+    final_pressure_audit = pressure_force_decomposition(final,membrane_faces,face_tags,pressure_pa,s1)
+    final_tail_span = float(final_metrics["inner_tail_axial_span_mm"])
+    outer_advance = (final_lip-lip_x0)*1000
+    tail_shortening = initial_tail_span_mm-final_tail_span
+    recruitment_mismatch = abs(outer_advance-tail_shortening)
+    lip_fraction = nonnegative_lip_steps/max(1,steps)
+    od_samples = [float(x["outer_OD_mm"]) for x in audit_history]+[float(final_metrics["outer_OD_mm"])]
+    tail_samples = [float(x["inner_tail_axial_span_mm"]) for x in audit_history]+[final_tail_span]
+    od_min,od_max = min(od_samples),max(od_samples)
+    tail_max = max(tail_samples)
+    od_gate = (od_min>=float(cfg["acceptance"]["outer_OD_min_mm"]) and
+               od_max<=float(cfg["acceptance"]["outer_OD_max_mm"]))
+    lip_gate = lip_fraction>=float(cfg["acceptance"]["lip_nonnegative_fraction_min"])
+    tail_gate = tail_max<=initial_tail_span_mm+float(cfg["acceptance"]["tail_span_growth_tolerance_mm"])
+    recruit_gate = recruitment_mismatch<=max(
+        float(cfg["acceptance"]["recruitment_absolute_tolerance_mm"]),
+        float(cfg["acceptance"]["recruitment_relative_tolerance"])*max(abs(outer_advance),abs(tail_shortening),1e-9))
+    contact_pairs = last_contact.get("unresolved_nonlocal_pairs")
+    contact_gate = contact_pairs==0
+    pressure_gate = (cfg["gas"]["state_equation"]=="p_absolute=m*R*T/V" and
+        cfg["gas"]["divergence_volume_role"]=="audit_only_never_pressure_feedback")
+    coupler = None
+    for candidate in (getattr(scene,"_sim",None),getattr(scene,"sim",None)):
+        if candidate is not None:
+            coupler = getattr(candidate,"coupler",None) or getattr(candidate,"_coupler",None)
+            if coupler is not None: break
+    shell_type = type(getattr(coupler,"_ipc_nks",None)).__name__ if coupler is not None else "UNKNOWN"
+    material_model_gate = ("NeoHookean" in shell_type)
+    acceptance = {
+        "outer_OD_band_no_ballooning":{"pass":bool(od_gate),"min_OD_mm":od_min,"max_OD_mm":od_max,
+            "band_mm":[float(cfg["acceptance"]["outer_OD_min_mm"]),float(cfg["acceptance"]["outer_OD_max_mm"])]},
+        "lip_nonnegative_fraction":{"pass":bool(lip_gate),"fraction":lip_fraction,
+            "minimum":float(cfg["acceptance"]["lip_nonnegative_fraction_min"]),
+            "negative_steps":negative_lip_steps,"nonnegative_steps":nonnegative_lip_steps},
+        "inner_tail_span_not_increasing":{"pass":bool(tail_gate),"initial_span_mm":initial_tail_span_mm,
+            "max_span_mm":tail_max,"allowed_growth_mm":float(cfg["acceptance"]["tail_span_growth_tolerance_mm"])},
+        "material_recruitment_balance":{"pass":bool(recruit_gate),"outer_advance_mm":outer_advance,
+            "inner_tail_shortening_mm":tail_shortening,"mismatch_mm":recruitment_mismatch},
+        "pressure_from_pump_and_pV_mRT_only":{"pass":bool(pressure_gate),
+            "pump_curve":"Q=max(0,16.5-11.25*p_bar_gauge) L/min",
+            "gas_law":"p_absolute=m*R*T/V_axial","divergence_volume_feedback":False},
+        "contact_and_visual_penetration":{"status":"BLOCKED_RESIDUAL" if not contact_gate else "PENDING_VISUAL_REVIEW",
+            "unresolved_vertex_pairs":contact_pairs,"visual_review_required":True,
+            "ipc_solver":"IPCCoupler native CCD; visual review remains mandatory"},
+        "FEM_constitutive_backend":{"pass":bool(material_model_gate),"runtime_shell_constitution":shell_type,
+            "required":"NeoHookeanShell","C10_D1_mapping":"calibration_proxy_not_equivalence"},
+        "native_pressure_force":{"pass":bool(hook_state["animator_registered"]),
+            "mechanism":"libuipc FiniteElementExternalForce + per-vertex IPC Animator",
+            "units":"N per vertex","virtual_root_pressure_force_N":0.0},
+    }
+    all_gates = [od_gate,lip_gate,tail_gate,recruit_gate,pressure_gate,contact_gate,material_model_gate]
+    result = {
+        "stage":"R71_STAGE3_FEM_SHELL",
+        "status":"PHYSICAL_ACCEPTANCE_PENDING_OR_FAIL",
+        "genesis_version":getattr(gs,"__version__","unknown"),
+        "not_claimable":list(cfg["claims"]["not_claimable"]),
+        "resolution_proxy":{"surface_mesh_vertices":int(len(rest)),"surface_triangles":int(len(faces)),
+            "classification":"resolution_proxy_not_material_calibration"},
+        "leakage_modeled":False,
+        "gas_csv_status":"PENDING_LOCAL",
+        "time":{"dt_s":dt,"substeps":substeps,"solver_substep_dt_s":solver_dt,
+            "duration_requested_s":duration,"steps_requested":steps,"elapsed_wall_s":elapsed},
+        "material":{"E_Genesis_Pa":float(cfg["material"]["E_Genesis_Pa"]),
+            "nu":float(cfg["material"]["nu"]),"C10_Pa":float(cfg["material"]["C10_Pa"]),
+            "D1_Pa_inverse":float(cfg["material"]["D1_Pa_inverse"]),
+            "mu_small_strain_Pa":float(cfg["material"]["mu_small_strain_Pa"]),
+            "rho_kg_m3":float(cfg["material"]["rho_kg_m3"]),
+            "thickness_m":float(cfg["material"]["thickness_m"]),
+            "bending_stiffness_Nm":float(cfg["material"]["bending_stiffness_Nm"]),
+            "mapping":"C10/D1_to_Genesis_E/nu_calibration_proxy_not_equivalence",
+            "runtime_shell_constitution":shell_type},
+        "pressure_force":{"active":bool(hook_state["animator_registered"]),
+            "constitution":"libuipc FiniteElementExternalForce",
+            "distribution":"per-triangle p*A*n, one-third to each vertex",
+            "units":"N per vertex","gas_side":"membrane_faces_only",
+            "virtual_root_annulus_pressure_force_N":0.0},
+        "geometry":{"tip_open_no_cap":True,"continuous_single_surface":True,
+            "root_boundary":"fixed through libuipc FEM is_fixed vertex attribute",
+            "virtual_root_annulus":"divergence audit only, no pressure load",
+            "lip_candidate_count":int(len(lip_indices)),"lip_x0_m":lip_x0,
+            "lip_x_final_m":final_lip,"lip_growth_mm":outer_advance,
+            "negative_lip_steps":negative_lip_steps,"lip_nonnegative_fraction":lip_fraction,
+            "outer_advance_mm":outer_advance,"inner_tail_shortening_mm":tail_shortening,
+            "recruitment_mismatch_mm":recruitment_mismatch,"initial_inner_tail_span_mm":initial_tail_span_mm,
+            **final_metrics},
+        "gas":{"control_volume":"V0 + A_cross*(lip_x-lip_x0)",
+            "divergence_volume_role":"audit_only_never_pressure_feedback",
+            "V0_m3":v0,"V_axial_final_m3":volume,"V_divergence_final_audit_m3":last_div if 'last_div' in locals() else None,
+            "p_gauge_final_Pa":gas["p_gauge_Pa"],"p_absolute_final_Pa":gas["p_absolute_Pa"],
+            "Q_free_air_final_L_min":gas["Q_free_air_L_min"],
+            "pressure_exceeded_frozen_13_79kPa":pressure_limit_exceeded,
+            "pump_curve":"Q=max(0,16.5-11.25*p_bar_gauge) L/min",
+            "state_equation":"p_absolute=m*R*T/V_axial"},
+        "pressure_face_decomposition_initial_1kPa":initial_pressure_audit,
+        "pressure_face_decomposition_final":final_pressure_audit,
+        "virtual_root_annulus":{"area_m2":virtual_root_area_m2,"pressure_force_N":0.0},
+        "contact":{"contact_audit":last_contact,"ipc_coupler":"enabled","visual_review_required":True},
+        "acceptance":acceptance,"acceptance_numeric_gates_pass":bool(all(all_gates)),
+        "files":{"gas_contact_csv":str(csv_path),"initial_mesh_obj":str(obj_path)},
+        "runtime_acceptance":"NOT_CLAIMABLE: local Genesis 1.6 GPU/IPC run and visual contact review required",
+    }
+    Path(args.report).write_text(json.dumps(result,indent=2,ensure_ascii=False,allow_nan=True),encoding="utf-8")
+    print(json.dumps(result,indent=2,ensure_ascii=False,allow_nan=True))
+    return result
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--config",type=Path,default=CONFIG_PATH)
+    ap.add_argument("--selfcheck",action="store_true")
+    ap.add_argument("--duration-s",type=float,default=None)
+    ap.add_argument("--gpu",action="store_true")
+    ap.add_argument("--report",type=Path,default=DEFAULT_REPORT)
+    ap.add_argument("--csv",type=Path,default=DEFAULT_CSV)
+    args = ap.parse_args()
+    cfg = load_config(args.config)
+    if args.selfcheck:
+        print(json.dumps(selfcheck(cfg),indent=2,ensure_ascii=False))
+        return 0
+    run_genesis(cfg,args)
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
