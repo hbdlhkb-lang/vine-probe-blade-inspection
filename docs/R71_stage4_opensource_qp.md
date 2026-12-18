@@ -41,7 +41,7 @@ dp_g/dt = (p_atm/V0) * Q_free(p_g)
 Growth starts when p_g reaches 13.79 kPa. This number comes from Stage-3
 frozen_working_pressure_Pa, i.e. the existing working-pressure acceptance
 target. It is used as a provisional start-pressure clamp because no measured
-everson-onset pressure has been supplied. It is not a measured material or
+eversion-onset pressure has been supplied. It is not a measured material or
 fold property and remains not_claimable pending pressure-onset measurement.
 
 After onset:
@@ -145,3 +145,23 @@ it does not execute the user's local Genesis 1.6 CUDA installation.
 | SOFA soft-growing-robots | Local fold geometry comparison | MIT |
 
 Do not copy upstream source unless its license is verified and compatible.
+
+
+## 1.5 s automated diagnostic snapshot
+
+GitHub Actions run 5 (head code commit `8ec81e4`) completed successfully:
+- py_compile: PASS;
+- selfcheck: PASS (9 checks);
+- unittest: PASS (10 tests);
+- 1.5 s reduced-order run: completed, 150 steps at 0.01 s.
+
+The generated trace reports final gauge pressure 13.790 kPa, final growth
+0.19721 m, final chain length 0.49721 m, and maximum segment-length residual
+2.78e-17 m. The wall constraints were inactive throughout this straight-chain
+diagnostic, so the reported normal-contact reaction proxy is zero; this run
+does not exercise friction or contact loading. The run status remains
+`REDUCED_QP_TIME_INTEGRATION_COMPLETED_NOT_PHYSICAL_PASS`.
+
+The diagnostic artifact is attached to workflow run
+`50257266216` (artifact `stage4-1p5s-diagnostic`). CI ran on Ubuntu/Python
+3.11 and is not the user's local Genesis 1.6 GPU validation.
