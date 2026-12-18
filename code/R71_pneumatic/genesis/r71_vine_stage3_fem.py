@@ -335,7 +335,37 @@ def contact_audit(rest_positions, current_positions, contact_distance_m, topolog
             "native_genesis_particle_collision": "not_claimed; IPC shell collision backend",
             "triangle_level_CCD": "DEFERRED_NOT_IMPLEMENTED"}
 
+def mapping_algorithm_selfcheck():
+    """Deterministic tests for identity-first and optimal bijective mapping."""
+    source = np.array([[0.0, 0.0, 0.0], [0.001, 0.0, 0.0]], dtype=np.float64)
+    # Both queries choose source[0] as their nearest neighbor, but same-index
+    # correspondence is valid and must win without a nearest-neighbor tie failure.
+    near_tie = np.array([[0.0004, 0.0, 0.0], [0.0006, 0.0, 0.0]], dtype=np.float64)
+    ids, err = _unique_spatial_map(source, near_tie, 0.0005, "mapping selfcheck identity")
+    assert np.array_equal(ids, np.array([0, 1], dtype=np.int64))
+    assert math.isclose(err, 0.0004, rel_tol=0.0, abs_tol=1e-12)
+
+    # If identity is outside the threshold, the global assignment must recover
+    # the valid permutation and still enforce the same strict per-vertex limit.
+    permuted = source[::-1].copy()
+    ids2, err2 = _unique_spatial_map(source, permuted, 1e-6, "mapping selfcheck assignment")
+    assert np.array_equal(ids2, np.array([1, 0], dtype=np.int64))
+    assert err2 <= 1e-12
+
+    # No identity or one-to-one assignment may silently pass excessive drift.
+    too_far = np.array([[0.01, 0.0, 0.0], [0.011, 0.0, 0.0]], dtype=np.float64)
+    failed = False
+    try:
+        _unique_spatial_map(source, too_far, 0.0005, "mapping selfcheck hard fail")
+    except RuntimeError:
+        failed = True
+    assert failed, "mapping drift above threshold must remain a hard failure"
+    return {"status": "PASS", "identity_first": True,
+            "hungarian_fallback": True, "strict_drift_gate": True}
+
+
 def selfcheck(cfg):
+    mapping_check = mapping_algorithm_selfcheck()
     s1, mesh = build_initial_mesh(cfg)
     mat = cfg["material"]
     c10 = float(mat["C10_Pa"])
@@ -369,6 +399,7 @@ def selfcheck(cfg):
     force_probe = run_ipc_force_probe(cfg)
     zero_probe = run_zero_load_invariance_probe(cfg,steps=100) if force_probe.get("status")=="PASS" else {"status":"BLOCKED_FORCE_PROBE","pass":False}
     return {
+        "mapping_algorithm_selfcheck": mapping_check,
         "mesh_vertices_before_remesh": int(len(mesh.vertices)),
         "mesh_triangles_before_remesh": int(len(mesh.faces)),
         "FEM_material": {
