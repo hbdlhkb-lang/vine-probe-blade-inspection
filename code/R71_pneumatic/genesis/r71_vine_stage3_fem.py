@@ -67,10 +67,18 @@ def boundary_rings_for_audit(vertices, cfg):
     radius = np.linalg.norm(p[:, 1:3], axis=1)
     g = cfg["geometry"]
     R = float(g["natural_radius_m"])
-    r_inner = R - float(g["film_thickness_m"])  # FIX: concentric tail, one film thickness
+    # FIX (2026-12-18 ROOT CAUSE): use the ACTUAL bilayer gap, which may be
+    # regularized (initial_layer_gap_m) and differ from film thickness. The old
+    # hardcode R-film_thickness was wrong whenever gap != film_thickness.
+    gap = float(g.get("initial_layer_gap_m", g["film_thickness_m"]))
+    r_inner = R - gap
     particle = float(cfg["resolution"]["particle_size_mm"]) / 1000.0
     root_tol = max(float(cfg["boundary"]["root_ring_tolerance_m"]), 0.75 * particle)
-    radial_tol = max(0.75 * particle, 0.00075)
+    # CRITICAL: radial_tol MUST be smaller than gap/2, otherwise the outer root
+    # ring (r=R) and the free inner-tail end (r=R-gap, both at x=0 when
+    # tail length == outer length) collapse into ONE selection and the tail end
+    # gets pinned. That pins the supply material => pure stretch, no eversion.
+    radial_tol = min(max(0.75 * particle, 0.00075), 0.4 * gap)
 
     x_min = float(np.min(x))
     root_mask = (x <= x_min + root_tol) & (np.abs(radius - R) <= radial_tol)
@@ -713,26 +721,27 @@ def install_ipc_surface_force_hook(uipc, force_state, cfg, hook_state, pin_root=
                 fixed_attr = mesh.vertices().create(uipc.builtin.is_fixed, 0)
             uipc.view(fixed_attr)[:] = 0
             if anchor_mode == "whole_outer_wall":
-                # FIX 2026-12-18b: a real everting vine is anchored along its
-                # WHOLE deployed outer wall (it lies against the blade inner
-                # surface, held by friction). Pinning only the root ring lets
-                # the entire outer wall float, so a lip axial load merely
-                # STRETCHES the membrane instead of rolling tail material over
-                # the fold into NEW outer wall at x>L. Here we pin every vertex
-                # whose initial radius is the outer radius and x <= L (i.e. the
-                # whole deployed outer wall); the fold and inner tail stay free.
-                R = float(cfg["geometry"]["natural_radius_m"])
-                L = float(cfg["geometry"]["outer_wall_length_m"])
-                tol = max(2.0*float(cfg["resolution"]["particle_size_mm"])/1000.0, 5e-4)
-                rr = np.linalg.norm(verts[:, 1:3], axis=1)
-                outer_idx = np.flatnonzero((np.abs(rr - R) <= tol) & (verts[:, 0] <= L + 1e-9))
+                # FIX 2026-12-18c: use PATH INDEX (vertex ordering), not radius.
+                # The inner tail and outer wall are only one film thickness
+                # apart (0.12 mm) << any radius tolerance, so a radius test
+                # wrongly anchors the inner tail too (the earlier 0.063 mm
+                # result was this bug). Genesis FEM keeps vertex order == the
+                # source mesh order (identity mapping verified), and the
+                # source mesh is built path-major: vertex v has path index
+                # v // n_theta.  Only the deployed outer-wall path is pinned;
+                # the fold and inner tail remain free to roll/recruit.
+                n_theta = int(cfg["geometry"]["n_theta"])
+                n_s = int(cfg["geometry"]["n_path"])
+                n_outer = max(3, int(n_s * 0.45))
+                n_outer_vertices = n_outer * n_theta
+                outer_idx = np.arange(min(n_outer_vertices, len(verts)), dtype=np.int64)
                 (root_idx, _), _ = boundary_rings_for_audit(verts, cfg)
                 anchor_idx = np.union1d(outer_idx, root_idx)
                 uipc.view(fixed_attr)[anchor_idx] = 1
                 hook_state["root_fixed_vertex_count"] = int(len(anchor_idx))
                 hook_state["anchor_mode"] = "whole_outer_wall"
-                print(f"[IPC] outer-wall anchor: {len(anchor_idx)} vertices pinned "
-                      f"(whole deployed wall, root ring included)", flush=True)
+                print(f"[IPC] outer-wall anchor (path index 0..{n_outer-1}): "
+                      f"{len(anchor_idx)} vertices pinned; fold+tail free", flush=True)
             else:
                 (root_idx, _), _ = boundary_rings_for_audit(verts, cfg)
                 uipc.view(fixed_attr)[root_idx] = 1
