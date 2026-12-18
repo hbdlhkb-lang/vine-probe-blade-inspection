@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""R71 Stage-1 pressure-driven U-fold membrane model.
+
+Genesis is the particle/cloth backend. This module deliberately isolates mesh
+construction, remesh topology transfer, pressure/gas bookkeeping and checks so
+that the Genesis adapter can fail closed when its installed API differs.
+No kinematic vertex setter is used as an eversion law.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Iterable
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+CONFIG_PATH = HERE / "r71_vine_stage1_config.json"
+DEFAULT_REPORT = HERE / "artifacts" / "r71_stage1_report.json"
+GAS_COLUMNS = ("time_s", "p_gauge_Pa", "p_absolute_Pa", "mdot_kg_s", "Tgas_K", "V_eff_m3")
+
+
+@dataclass
+class SurfaceMesh:
+    vertices: np.ndarray
+    faces: np.ndarray
+    face_tags: np.ndarray
+    path_s: np.ndarray
+    theta: np.ndarray
+
+
+@dataclass
+class ParticleMap:
+    """Post-remesh face-to-particle map; indices refer to the remeshed mesh."""
+    face_particles: list[np.ndarray]
+    particle_mass_kg: np.ndarray
+    particle_positions_m: np.ndarray
+    rho_area_kg_m2: float
+    max_face_map_distance_m: float
+
+
+def load_config(path: Path = CONFIG_PATH) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def build_u_fold_surface(cfg: dict) -> SurfaceMesh:
+    """One continuous, full-circumference membrane midsurface with a U-turn lip.
+
+    Parameter path runs outer root -> distal lip -> inner tail. The tip is not
+    capped. A small lip radius is an explicit initial-geometry sensitivity,
+    not a simulated result.
+    """
+    g = cfg["geometry"]
+    n_s, n_theta = int(g["n_path"]), int(g["n_theta"])
+    R = float(g["natural_radius_m"])
+    t = float(g["film_thickness_m"])
+    L = float(g["outer_wall_length_m"])
+    rlip = float(g["initial_lip_curvature_radius_m"])
+    tail = float(g["inner_tail_length_m"])
+    if min(R, t, L, tail, rlip) <= 0 or n_s < 12 or n_theta < 12:
+        raise ValueError("Invalid U-fold geometry or resolution")
+    # Piecewise arc-length-like samples. The lip centreline semicircle is
+    # parameterized in axial/radial section; revolving it gives a continuous
+    # annular U-fold, not a flat end cap.
+    n_outer = max(3, int(n_s * 0.45))
+    n_lip = max(8, int(n_s * 0.10))
+    n_inner = n_s - n_outer - n_lip
+    if n_inner < 3:
+        raise ValueError("n_path too small for outer/lip/inner segments")
+    x_outer = np.linspace(0.0, L, n_outer, endpoint=False)
+    r_outer = np.full_like(x_outer, R)
+    phi = np.linspace(-math.pi / 2, math.pi / 2, n_lip, endpoint=False)
+    # A smooth semicircular return. Radial offset is 2*rlip; this is recorded
+    # because it is not automatically consistent with nominal film thickness.
+    x_lip = L + rlip * np.cos(phi)
+    r_lip = R - rlip + rlip * np.sin(phi)
+    x_inner = np.linspace(L, 0.0, n_inner)
+    r_inner = np.full_like(x_inner, R - 2.0 * rlip)
+    x = np.concatenate((x_outer, x_lip, x_inner))
+    radius = np.concatenate((r_outer, r_lip, r_inner))
+    if np.any(radius <= t):
+        raise ValueError("U-fold radius makes inner liner radius non-positive")
+    tags = np.concatenate((
+        np.zeros(n_outer - 1, dtype=np.int8),  # outer wetted side
+        np.ones(n_lip, dtype=np.int8),         # continuous fold lip
+        np.full(n_inner - 1, 2, dtype=np.int8) # inner-tail wetted side
+    ))
+    # Face tag is assigned from the lower path index of each quad strip.
+    theta = np.linspace(0.0, 2.0 * math.pi, n_theta, endpoint=False)
+    verts = np.empty((len(x) * n_theta, 3), dtype=np.float64)
+    for i, (xx, rr) in enumerate(zip(x, radius)):
+        verts[i*n_theta:(i+1)*n_theta, 0] = xx
+        verts[i*n_theta:(i+1)*n_theta, 1] = rr * np.cos(theta)
+        verts[i*n_theta:(i+1)*n_theta, 2] = rr * np.sin(theta)
+    faces, face_tags = [], []
+    for i in range(len(x)-1):
+        tag = 0 if i < n_outer-1 else (1 if i < n_outer+n_lip-1 else 2)
+        for j in range(n_theta):
+            a, b = i*n_theta+j, i*n_theta+(j+1)%n_theta
+            c, d = (i+1)*n_theta+(j+1)%n_theta, (i+1)*n_theta+j
+            # Orientation is checked independently; do not assume this winding.
+            faces.extend(((a,b,c),(a,c,d)))
+            face_tags.extend((tag,tag))
+    return SurfaceMesh(verts, np.asarray(faces, dtype=np.int64),
+                       np.asarray(face_tags, dtype=np.int8),
+                       np.asarray(x), theta)
+
+
+def triangle_geometry(vertices: np.ndarray, faces: np.ndarray):
+    tri = vertices[faces]
+    cross = np.cross(tri[:,1]-tri[:,0], tri[:,2]-tri[:,0])
+    area = 0.5*np.linalg.norm(cross, axis=1)
+    normals = cross / np.maximum(np.linalg.norm(cross, axis=1)[:,None], 1e-30)
+    centroids = tri.mean(axis=1)
+    return area, normals, centroids
+
+
+def divergence_volume(vertices: np.ndarray, faces: np.ndarray) -> float:
+    """V=1/3 sum_f A_f (x_f dot n_f), for an oriented closed boundary."""
+    area, normal, center = triangle_geometry(vertices, faces)
+    return float(np.sum(area * np.einsum("ij,ij->i", center, normal)) / 3.0)
+
+
+def orient_closed_surface(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Orient a closed triangular surface outward by signed divergence volume."""
+    out = np.asarray(faces, dtype=np.int64).copy()
+    v = divergence_volume(vertices, out)
+    if abs(v) < 1e-15:
+        raise ValueError("Surface is open/degenerate: signed volume is near zero")
+    if v < 0:
+        out[:, [1,2]] = out[:, [2,1]]
+    return out
+
+
+def pressure_face_forces(vertices: np.ndarray, faces: np.ndarray, pressure_pa: float):
+    """Consistent lumped triangle load: each vertex gets p*A*n/3."""
+    if pressure_pa < 0 or not math.isfinite(pressure_pa):
+        raise ValueError("pressure must be finite non-negative gauge Pa")
+    area, normals, _ = triangle_geometry(vertices, faces)
+    tri_force = pressure_pa * area[:,None] * normals
+    nodal = np.zeros_like(vertices, dtype=np.float64)
+    for k in range(3):
+        np.add.at(nodal, faces[:,k], tri_force / 3.0)
+    return nodal, tri_force, area, normals
+
+
+def post_remesh_face_particle_map(
+    remesh_vertices: np.ndarray, remesh_faces: np.ndarray,
+    particle_positions: np.ndarray, particle_mass_kg: np.ndarray,
+    max_distance_m: float = 0.003,
+) -> ParticleMap:
+    """Map remeshed triangle vertices to nearby Genesis cloth particles.
+
+    This is intentionally performed AFTER Genesis remeshing. Every triangle
+    corner must have a particle within tolerance; no stale pre-remesh indices.
+    """
+    pv = np.asarray(particle_positions, dtype=float)
+    pm = np.asarray(particle_mass_kg, dtype=float).reshape(-1)
+    if pv.ndim != 2 or pv.shape[1] != 3 or len(pv) != len(pm):
+        raise ValueError("Particle position/mass shape mismatch")
+    if np.any(pm <= 0) or not np.all(np.isfinite(pm)):
+        raise ValueError("Particle masses must be finite and positive")
+    # Chunk-free O(N*M) reference mapping is robust for Stage 1 small meshes.
+    nearest, distances = [], []
+    for point in np.asarray(remesh_vertices):
+        d2 = np.einsum("ij,ij->i", pv-point, pv-point)
+        idx = int(np.argmin(d2))
+        nearest.append(idx); distances.append(math.sqrt(float(d2[idx])))
+    if max(distances, default=0.0) > max_distance_m:
+        raise ValueError("Post-remesh vertex-to-particle map exceeds tolerance")
+    nearest = np.asarray(nearest, dtype=np.int64)
+    fp = [np.unique(nearest[np.asarray(face, dtype=np.int64)]) for face in remesh_faces]
+    if any(len(x) < 3 for x in fp):
+        raise ValueError("A remeshed face maps to fewer than three particles")
+    total_mass = float(pm.sum())
+    surface_area = float(np.sum(triangle_geometry(remesh_vertices, remesh_faces)[0]))
+    rho_area = total_mass / max(surface_area, 1e-30)
+    return ParticleMap(fp, pm, pv, rho_area, max(distances, default=0.0))
+
+
+def distribute_pressure_acceleration(
+    vertices: np.ndarray, faces: np.ndarray, pressure_pa: float,
+    mapping: ParticleMap,
+) -> np.ndarray:
+    """Return Genesis Custom-force-field acceleration, not force."""
+    nodal_force, _, _, _ = pressure_face_forces(vertices, faces, pressure_pa)
+    particle_force = np.zeros_like(mapping.particle_positions_m)
+    # Transfer remeshed nodal forces to the nearest post-remesh particle.
+    # Mapping is reconstructed from nearest particle for each remesh vertex.
+    for vi, force in enumerate(nodal_force):
+        delta = mapping.particle_positions_m - vertices[vi]
+        idx = int(np.argmin(np.einsum("ij,ij->i", delta, delta)))
+        particle_force[idx] += force
+    return particle_force / mapping.particle_mass_kg[:,None]
+
+
+def analytic_cylinder_volume_test(radius=0.02425, length=0.30, n=96):
+    """Closed cylinder mesh test of divergence theorem and normal sign."""
+    verts=[]
+    for x in (0.0,length):
+        for j in range(n):
+            a=2*math.pi*j/n
+            verts.append((x,radius*math.cos(a),radius*math.sin(a)))
+    faces=[]
+    for j in range(n):
+        a,b=j,(j+1)%n
+        c,d=n+(j+1)%n,n+j
+        faces.extend(((a,b,c),(a,c,d)))
+    # Add root and distal disks with outward winding.
+    root_center=len(verts); verts.append((0,0,0))
+    tip_center=len(verts); verts.append((length,0,0))
+    for j in range(n):
+        k=(j+1)%n
+        faces.append((root_center,k,j))
+        faces.append((tip_center,n+j,n+k))
+    v=np.asarray(verts,float); f=np.asarray(faces,int)
+    measured=divergence_volume(v,f)
+    exact=math.pi*radius*radius*length
+    if abs(measured-exact)/exact > 2e-3:
+        # Reverse all faces once if the constructor's convention is inward.
+        f[:,[1,2]]=f[:,[2,1]]
+        measured=divergence_volume(v,f)
+    if measured <= 0 or abs(measured-exact)/exact > 2e-3:
+        raise AssertionError(f"divergence cylinder failed: {measured} vs {exact}")
+    area,normals,_=triangle_geometry(v,f)
+    side_normals=normals[:2*n]
+    radial=np.asarray(v)[np.asarray(f[:2*n])].mean(axis=1)[:,1:]
+    if np.mean(np.einsum("ij,ij->i",side_normals,radial)) <= 0:
+        raise AssertionError("cylinder side normals are not outward")
+    return {"volume_m3":measured,"analytic_m3":exact,"relative_error":abs(measured-exact)/exact,
+            "outward_normal":True}
+
+
+def zero_pressure_controls(cfg: dict):
+    """Numerical control expectations; dynamics are run by Genesis adapter."""
+    g=cfg["gravity"]
+    return {
+        "no_gravity": {"gravity_m_s2":[0,0,0], "pressure_Pa":0.0,
+                       "expected":"lip displacement approximately zero; numerical drift only"},
+        "gravity_only": {"gravity_m_s2":g, "pressure_Pa":0.0,
+                         "expected":"gravity sag is allowed; no source-free sustained eversion"},
+    }
+
+
+def integrate_gas(cfg: dict, dt: float, steps: int):
+    """Frozen mass-flow closure: dm=rho_ambient*Q_free_air*dt; p_abs=mRT/Veff."""
+    gas=cfg["gas"]; ambient=gas["ambient_pressure_Pa"]; temp=gas["temperature_K"]
+    rho=ambient/(gas["R_specific_J_kgK"]*temp)
+    mass=rho*gas["initial_volume_m3"]
+    rows=[]
+    for i in range(steps+1):
+        t=i*dt
+        # Veff includes only the wetted membrane boundary and analytical root
+        # virtual closure disk; central liner hole is excluded.
+        Veff=gas["initial_volume_m3"]
+        pabs=mass*gas["R_specific_J_kgK"]*temp/Veff
+        pg=max(0.0,pabs-ambient)
+        q_lmin=max(0.0,gas["pump_Q0_L_min"]-gas["pump_slope_L_min_bar"]*(pg/1e5))
+        q_m3s=q_lmin*1e-3/60.0
+        mdot=rho*q_m3s  # free-air basis; outlet-state density is sensitivity only
+        rows.append((t,pg,pabs,mdot,temp,Veff))
+        if i<steps: mass += mdot*dt
+    return rows
+
+
+def load_openmodelica_csv(path: Path):
+    """Read the existing OpenModelica export when present; never synthesize a CSV."""
+    with path.open(newline="",encoding="utf-8-sig") as f:
+        reader=csv.DictReader(f)
+        required={"time_s","p_gauge_Pa","p_absolute_Pa","mdot_kg_s","Tgas_K"}
+        missing=required-set(reader.fieldnames or [])
+        if missing: raise ValueError("OpenModelica CSV missing columns: "+", ".join(sorted(missing)))
+        rows=list(reader)
+    if len(rows)<2: raise ValueError("OpenModelica CSV has fewer than two samples")
+    return rows
+
+
+def build_genesis_acceleration_callback(mesh: SurfaceMesh, remesh_faces: np.ndarray,
+                                        mapping: ParticleMap, pressure_getter: Callable[[],float]):
+    """Genesis ForceFields.Custom callback returns acceleration for particle i_p."""
+    def callback(pos, vel, t, i_p):
+        p=float(pressure_getter())
+        acc=distribute_pressure_acceleration(mesh.vertices, remesh_faces, p, mapping)
+        if i_p < 0: return np.zeros(3)
+        return acc[int(i_p)]
+    return callback
+
+
+def run_selfcheck(cfg: dict):
+    tests={}
+    tests["analytic_cylinder_V_mesh"]=analytic_cylinder_volume_test()
+    controls=zero_pressure_controls(cfg)
+    assert controls["no_gravity"]["pressure_Pa"] == 0
+    assert controls["gravity_only"]["pressure_Pa"] == 0
+    tests["zero_pressure_controls_defined"]=controls
+    mesh=build_u_fold_surface(cfg)
+    assert len(mesh.vertices)==len(mesh.path_s)*len(mesh.theta)
+    assert set(np.unique(mesh.face_tags))=={0,1,2}
+    tests["continuous_full_circle_U_fold_mesh"]={
+        "vertices":int(len(mesh.vertices)),"triangles":int(len(mesh.faces)),
+        "face_tags":{"pressurized_outer_inner":0,"pressurized_inner_fold":1,"tail_inner":2},
+        "open_tip_no_cap":True,"not_claimable":cfg["claims"]["not_claimable"],
+        "resolution_proxy":cfg["resolution"]["particle_size_mm"],
+        "leakage_modeled":False
+    }
+    # Face load direction smoke test on a single outward-oriented triangle.
+    tri=np.array([[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]])
+    f=np.array([[0,1,2]])
+    _,force,_,normal=pressure_face_forces(tri,f,1000)
+    assert np.dot(force[0],normal[0])>0
+    tests["pressure_face_force_sign"]="positive p*A*n"
+    return tests
+
+
+def main():
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--config",type=Path,default=CONFIG_PATH)
+    ap.add_argument("--selfcheck",action="store_true")
+    ap.add_argument("--gas-csv",type=Path,default=None)
+    ap.add_argument("--steps",type=int,default=100)
+    ap.add_argument("--dt",type=float,default=1e-4)
+    ap.add_argument("--report",type=Path,default=DEFAULT_REPORT)
+    args=ap.parse_args()
+    cfg=load_config(args.config)
+    result={"stage":"R71_stage1","status":"STATIC_MODEL_AND_GEOMETRY_CHECKS_ONLY",
+            "not_claimable":cfg["claims"]["not_claimable"],
+            "resolution_proxy":cfg["resolution"]["particle_size_mm"],
+            "leakage_modeled":False,
+            "zero_pressure_controls":zero_pressure_controls(cfg)}
+    if args.selfcheck: result["selfcheck"]=run_selfcheck(cfg)
+    if args.gas_csv:
+        result["openmodelica_csv_samples"]=len(load_openmodelica_csv(args.gas_csv))
+        result["gas_csv_path"]=str(args.gas_csv)
+    else:
+        result["gas_csv_status"]="PENDING_LOCAL: R71_gas_boundary.csv is not tracked in this branch"
+        result["gas_preview_rows"]=integrate_gas(cfg,args.dt,args.steps)[:3]
+    result["genesis_runtime"]="PENDING_LOCAL: Genesis 1.6 scene/remesh/Custom callback integration not executed here"
+    args.report.parent.mkdir(parents=True,exist_ok=True)
+    args.report.write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding="utf-8")
+    print(json.dumps(result,indent=2,ensure_ascii=False))
+    return 0
+
+if __name__=="__main__":
+    raise SystemExit(main())

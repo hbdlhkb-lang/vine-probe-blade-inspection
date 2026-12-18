@@ -1,0 +1,110 @@
+{
+  "meta": {
+    "version": "R71-stage1.0",
+    "status": "implementation scaffold; Genesis runtime pending local",
+    "units": "SI internally"
+  },
+  "geometry": {
+    "nominal_OD_mm": 50,
+    "natural_diameter_mm": 48.5,
+    "natural_radius_m": 0.02425,
+    "film_thickness_m": 0.00012,
+    "outer_wall_length_m": 0.3,
+    "inner_tail_length_m": 0.09,
+    "initial_lip_curvature_radius_m": 0.003,
+    "n_path": 120,
+    "n_theta": 96,
+    "tip": "single continuous U-fold lip; no end cap; membrane self-contact seals tip",
+    "fold_geometry_note": "The 2–4 mm initial lip curvature radius is a geometry sensitivity and is not silently reconciled with 0.12 mm film thickness or OD/ID dimensions."
+  },
+  "resolution": {
+    "particle_size_mm": [
+      1.5,
+      2.5
+    ],
+    "classification": "resolution_proxy",
+    "dt_s": [
+      0.0001,
+      0.0002
+    ],
+    "substeps": [
+      5,
+      10
+    ],
+    "iterations_min": 20
+  },
+  "material": {
+    "equivalent_E_MPa": 208,
+    "calibration": "uniaxial tensile specimen calibration required; no C10=50.3 MPa equivalence claimed",
+    "rho_area_kg_m2_target": 0.17,
+    "verify_particle_mass_after_remesh": true
+  },
+  "friction": {
+    "mu_wall": 0.2,
+    "mu_self": 0.84,
+    "mu_self_status": "TPU proxy; measure on actual membrane; may only be set equal to wall friction as explicitly labelled approximation"
+  },
+  "gas": {
+    "ambient_pressure_Pa": 101325,
+    "temperature_K": 293.15,
+    "R_specific_J_kgK": 287.05,
+    "initial_volume_m3": 0.0015,
+    "pump_Q0_L_min": 16.5,
+    "pump_slope_L_min_bar": 11.25,
+    "flow_basis": "free_air",
+    "density_basis": "ambient reference density at 101325 Pa and 293.15 K",
+    "outlet_actual_density": "sensitivity comparison only",
+    "pressure_names": {
+      "gauge": "p_gauge_Pa",
+      "absolute": "p_absolute_Pa"
+    },
+    "mass_update": "dm = rho_ambient * Q_free_air * dt",
+    "state_equation": "p_absolute = m * R * T / V_eff",
+    "volume_boundary": [
+      "outer-wall inner surface",
+      "fold lip",
+      "inner-wall outer surface",
+      "root virtual closure disk (volume only; no force)"
+    ],
+    "exclude": [
+      "inner liner central hole"
+    ],
+    "root_virtual_closure_force": false,
+    "isothermal": true,
+    "openmodelica_csv_columns": [
+      "time_s",
+      "p_gauge_Pa",
+      "p_absolute_Pa",
+      "mdot_kg_s",
+      "Tgas_K"
+    ]
+  },
+  "boundary": {
+    "root_fixed": "outer-wall root ring only",
+    "inner_tail": "free",
+    "unfolding_length": "always report; constrain only by available inner-tail length in accounting; no artificial clipping"
+  },
+  "gravity": {
+    "gravity_m_s2": [
+      0,
+      -9.81,
+      0
+    ]
+  },
+  "claims": {
+    "not_claimable": [
+      "production performance",
+      "full blade-scale operation",
+      "experimental validation",
+      "leak-tightness",
+      "sub-mm contact accuracy",
+      "C10-to-E constitutive equivalence",
+      "pressure-driven eversion until Genesis runtime and bench validation pass"
+    ],
+    "leakage_modeled": false
+  },
+  "tests": {
+    "zero_pressure_no_gravity": "lip net displacement approximately zero; numerical drift baseline",
+    "zero_pressure_gravity": "gravity sag allowed; no source-free sustained eversion"
+  }
+}

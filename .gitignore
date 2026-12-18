@@ -1,0 +1,25 @@
+# Generated solver outputs only; do not ignore source files by extension.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+out/
+artifacts/**/*
+!artifacts/README.md
+*.odb
+*.rec
+*.rpy
+*.sim
+*.sta
+*.msg
+*.dat
+*.prt
+*.com
+*.ipm
+*.lck
+*.log
+*.tmp
+*.bak
