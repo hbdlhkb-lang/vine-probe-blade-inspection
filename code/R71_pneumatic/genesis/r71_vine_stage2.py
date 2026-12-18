@@ -240,9 +240,9 @@ def run_genesis(cfg, args):
     write_obj(obj_path, initial_mesh.vertices, initial_mesh.faces)
 
     gs.init(backend=gs.gpu if args.gpu else gs.cpu, logging_level="warning")
-    sim_options = gs.options.SimOptions(dt=dt, substeps=1, gravity=(0.0, 0.0, 0.0))
+    sim_options = gs.options.SimOptions(dt=dt, substeps=1)
     pbd_options = gs.options.PBDOptions(
-        dt=dt, particle_size=particle_size,
+        dt=dt, gravity=(0.0, 0.0, 0.0), particle_size=particle_size,
         max_stretch_solver_iterations=int(cfg["solver"]["max_stretch_solver_iterations"]),
         max_bending_solver_iterations=int(cfg["solver"]["max_bending_solver_iterations"]),
         hash_grid_cell_size=float(cfg["solver"]["hash_grid_cell_size_m"]),
