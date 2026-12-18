@@ -1,104 +1,102 @@
-# R71 Stage 3 — Genesis FEM shell + IPC
+# R71 Stage 3 — Genesis 1.6 FEM/IPC index and force-buffer correction
 
-## Status and lineage
+## Revision status
 
-- New branch: `r71-stage3-fem-shell`
-- Base: Stage 2 v4 commit `956c5cffd0794628db9ee204f4040787df15c47c`
-- Runner: `code/R71_pneumatic/genesis/r71_vine_stage3_fem.py`
-- Config: `code/R71_pneumatic/genesis/r71_vine_stage3_fem_config.json`
-- This branch stops the Stage 2 PBD route. It does not modify or claim Stage 2 passed.
+- Branch: `r71-stage3-fem-shell`
+- Base lineage remains Stage 2 v4: `956c5cffd0794628db9ee204f4040787df15c47c`
+- This revision fixes the local Genesis 1.6 hotfixes reported against `841ccd4`.
+- No frozen geometry, material, pump curve, gas model, or 20.7 s input is intentionally changed.
+- A local Genesis 1.6 CUDA run is still required. Repository edits and static checks are not evidence that the 100-step or 1.5 s runtime gates pass.
 
 ## Frozen inputs retained
 
-The Stage 2 geometry, open U-fold tip, continuous surface, nominal OD/ID/radius, film thickness, gas volume model, ambient gas state, pump curve, pressure limit, scene dt/substeps, and duration axis are copied without change. In particular:
-- nominal OD 50 mm; natural OD 48.5 mm; natural radius 24.25 mm;
-- film thickness 0.12 mm;
-- pump curve Q=max(0,16.5-11.25*p_bar_gauge) L/min;
-- V=V0+A_cross*(lip_x-lip_x0), p_abs=m*R*T/V;
-- divergence volume remains audit-only and never feeds pressure;
-- tip remains open; no end cap or virtual-root pressure surface.
+- Nominal OD 50 mm; natural OD 48.5 mm; natural radius 24.25 mm.
+- Inner diameter 48.5 mm as frozen in the Stage 3 surface geometry; film thickness 0.12 mm.
+- C10=50.3 MPa; D1=0; density 1417 kg/m^3.
+- Pump curve: `Q=max(0,16.5-11.25*p_bar_gauge) L/min`.
+- Gas law: `p_absolute=m*R*T/V_axial`; `V_axial=V0+pi*R^2*(lip_x-lip_x0)`.
+- Divergence volume remains audit-only and is never pressure feedback.
+- Stage duration remains the frozen 20.7 s; the 1.5 s diagnostic is an explicit shortened local run.
+- Open continuous U-fold tip; no cap, no prescribed front trajectory, no `set_verts_pos`.
 
-## Material parameter proxy
+The Stage 1 areal-density input is now derived from the actual Stage 3 fields:
+`rho_area_kg_m2_target = rho_kg_m3 * thickness_m = 0.17004 kg/m^2`.
+This removes the stale `rho_area_kg_m2` key lookup without changing density or thickness.
 
-Genesis FEM.Cloth receives:
-- C10 = 50.3 MPa (frozen input);
-- D1 = 0 (frozen input; recorded, not claimed to be recovered by E/nu);
-- small-strain shear proxy mu=2*C10=100.6 MPa;
-- nu=0.49;
-- E=2*mu*(1+nu)=299.788 MPa;
-- rho=1417 kg/m^3;
-- thickness=0.00012 m;
-- bending coefficient kappa=E*h^3/[24*(1-nu^2)]=2.840470588235294e-5 N m.
+## Genesis 1.6 integration fixes
 
-This is explicitly a **C10/D1-to-Genesis E/nu calibration proxy, not constitutive equivalence**. D1=0 incompressibility is not exactly represented by nu=0.49, and this parameter conversion is not a fitted material test.
+1. Import `IPCCoupler` from `genesis.engine.simulator`, avoiding the reported `genesis.engine.couplers` circular import.
+2. FEM options use `use_implicit_solver=False` for the FEM.Cloth + IPC path, matching the locally verified Genesis 1.6 compatibility setting.
+3. `_ipc_objects.find("cloth_0_0")` may return a list; the first object is selected before registering the Animator.
+4. The force attribute is handled as a flattened per-vertex 3-vector view, so (N,3,1) and equivalent exposed shapes are supported.
+5. The force buffer is initialized to exact zeros at `patched_trimesh` time, using the actual incoming IPC mesh vertex count, before Animator build callbacks can run.
+6. The actual Genesis 1.6 cloth shell is reported and checked as `StrainLimitingBaraffWitkinShell`, obtained from `_ipc_strain_limiting_shell`. No `NeoHookeanShell` claim is made.
 
-## Pressure load path and activation
+## Persistent material identity and topology correspondence
 
-A Genesis `Custom` force field is not used for FEM/IPC loading. In Genesis source, the FEM solver skips its own FEM stepping when IPCCoupler is active; therefore a PBD-style force field must not be assumed to reach IPC cloth vertices.
+The previous implementation treated the numeric index in `cloth.get_verts_pos()` as a persistent material ID. That assumption is removed.
 
-The runner instead installs libuipc `FiniteElementExternalForce` on the triangle mesh before IPC world initialization. It explicitly enables the dedicated `external_force/is_constrained` vertex mask, then registers an IPC Animator callback to update the per-vertex `external_force` array every frame. Each current membrane triangle receives p*A*n and its contribution is distributed equally to its three vertices. The virtual root annulus is not in the loaded face array and receives zero force.
+- At initialization, current Genesis vertices are matched one-to-one to the frozen Stage 1 rest-geometry anchors by spatial coordinates.
+- The Genesis surface triangle indices are transformed into the same stable rest-anchor ID space.
+- On every step, current Genesis positions are matched one-to-one to the previous stable material positions. Duplicate assignments or anchor drift above 0.75 particle spacing fail closed; no silent index fallback is permitted.
+- Lip candidates, outer/lip/inner-tail material regions, OD, inner-tail OD/span, recruitment, and pressure face tags all use this same stable ID space.
+- Pressure nodal forces are assembled on the stable-ID surface topology, then mapped back into the current Genesis array order before being passed to the IPC hook.
+- Inside the IPC Animator, live IPC vertex positions are matched one-to-one to the current Genesis source positions. The force vector is reordered into the actual IPC vertex order before writing the native attribute.
+- Both maps record maximum geometric matching error. Ambiguous or non-bijective mappings raise an error rather than producing a plausible-looking but invalid CSV.
 
-The selfcheck creates a one-triangle Genesis FEM.Cloth + IPCCoupler scene, applies a known nonzero nodal force through this exact hook, advances one step, and requires a measurable vertex displacement. A registration flag alone is not accepted as proof of load activation.
+This is a geometry-anchor correspondence, not a claim that Genesis exposes a universal persistent vertex-ID API. The mapping tolerance is deliberately strict and must be verified in the local runtime.
 
-Runtime report fields include:
-- `pressure_force.active`;
-- `animator_calls`;
-- `units = N per vertex`;
-- `force_constitution = FiniteElementExternalForce`;
-- the virtual-root force remains exactly zero.
+## Pressure-force buffer and zero-pressure behavior
 
-## FEM and IPC implementation
+- The IPC mesh receives `FiniteElementExternalForce` and an explicitly enabled `external_force/is_constrained` mask.
+- Force storage is initialized to `zeros((N,3))` when the actual IPC mesh is created.
+- The IPC Animator reads the current IPC position attribute and reorders the source nodal forces by a one-to-one geometric map.
+- Each membrane triangle contributes `p*A*n/3` to each of its three vertices; virtual root closure triangles are excluded.
+- At exactly zero gauge pressure, the assembled nodal force must be exactly all-zero. The main run now raises immediately if this invariant is violated.
+- The one-triangle force probe still checks that a positive known +Z load produces a positive +Z response through the actual IPC hook.
 
-- `gs.materials.FEM.Cloth(E, nu, rho, thickness, bending_stiffness, friction_mu)`;
-- `gs.options.IPCCouplerOptions()`;
-- CUDA backend required by IPC;
-- only a surface mesh morph is passed to FEM.Cloth;
-- root ring is fixed through libuipc FEM `is_fixed` vertex attributes;
-- open distal tip is not capped;
-- IPC's native contact/CCD path is active; a separate vertex-distance contact audit is retained as a diagnostic proxy and does not replace visual review.
+## New mandatory selfcheck: 100-step zero-load invariance
 
-The runner records the actual runtime IPC shell constitution class and makes the NeoHookeanShell check explicit. If the installed Genesis 1.6 build selects a different shell constitution, the report fails that constitutive-backend gate rather than silently relabeling it NeoHookeanShell.
+Before the normal 1.5 s or 20.7 s simulation is accepted, selfcheck builds the full FEM.Cloth + IPC membrane with:
+- zero gauge pressure;
+- zero gravity;
+- zero external nodal forces;
+- no kinematic vertex updates;
+- root boundary constraint unchanged.
 
-## Retained diagnostics and gates
+It advances 100 simulation steps and measures displacement against the initial stable material IDs. Hard thresholds:
+- maximum displacement of every vertex < 0.01 mm;
+- maximum displacement of the frozen lip material IDs < 0.01 mm;
+- force buffer remains exactly zero;
+- every per-step material correspondence remains one-to-one and within its geometric tolerance.
 
-Retained from Stage 2 v4:
-- outer/lip/inner-tail pressure-face area, sum(Fx), sum(Fradial);
-- 36 fixed initial lip candidates and median tracking;
-- fixed material-region tags transferred from the initial surface;
-- outer advance, inner-tail shortening, recruitment mismatch;
-- pump/gas CSV and axial control volume;
-- divergence-volume audit only;
-- contact audit and visual penetration review.
+Any failure blocks selfcheck. The test does not replace the separate positive-pressure force-direction probe.
 
-Acceptance thresholds:
-- OD 48.4–50.0 mm;
-- lip nonnegative increments >=95%;
-- inner-tail axial span growth <=0.5 mm;
-- recruitment mismatch <=max(1.0 mm, 25% of the larger displacement);
-- any residual contact pairs require visual review;
-- pressure only from pump curve plus pV=mRT.
+## Required local verification
 
-The JSON preserves `not_claimable`, `resolution_proxy`, `leakage_modeled=false`, and `gas_csv_status=PENDING_LOCAL`. No prescribed front_x(t), diameter, or pressure trajectory is introduced. No `set_verts_pos` call exists in the runner.
-
-## Local commands (Windows / Genesis 1.6 / GPU)
-
-From repository root:
+Run from repository root in the Genesis 1.6 GPU environment:
 
 ```powershell
 python -m py_compile code/R71_pneumatic/genesis/r71_vine_stage3_fem.py
 python code/R71_pneumatic/genesis/r71_vine_stage3_fem.py --selfcheck
-python code/R71_pneumatic/genesis/r71_vine_stage3_fem.py --duration-s 1.5 --report "D:/Genesis/r71_stage3_fem_check1/run_1p5_fem.json" --csv "D:/Genesis/r71_stage3_fem_check1/run_1p5_fem.csv"
+python code/R71_pneumatic/genesis/r71_vine_stage3_fem.py --duration-s 1.5 --report "D:/Genesis/r71_stage3_check/run_1p5_fem3.json" --csv "D:/Genesis/r71_stage3_check/run_1p5_fem3.csv"
 ```
 
-The `--selfcheck` runtime force probe requires Genesis 1.6, libuipc, and a working CUDA GPU. A static geometry/material check is not a substitute for this one-triangle load-effect test. The 1.5 s diagnostic is not run or claimed by this repository change; it must be produced on the user's local GPU environment.
+The 1.5 s CSV must explicitly compare step 0 and step 1 for:
+- `lip_x_m` and `lip_increment_m`;
+- `p_gauge_Pa`;
+- `V_axial_control_m3`;
+- `Q_free_air_L_min`;
+- the stable-ID mapping error.
 
-## Known implementation risks
+A step-1 lip displacement cannot be accepted as physical unless the zero-load gate passes and the live material correspondence is bijective. The CSV is the decision artifact; do not infer a successful 1.5 s run from a successful compile or selfcheck.
 
-1. Genesis versions may differ in the actual IPC cloth constitution selected behind `gs.materials.FEM.Cloth`. The runtime constitution class is recorded and checked; if it is not NeoHookeanShell, do not claim the requested hyperelastic shell model is active.
-2. The runner uses the private Genesis IPCCoupler integration point `_add_fem_entities_to_ipc` to attach the libuipc external-force constitution and animator. This is version-sensitive by design; a changed private API fails loudly during selfcheck/build rather than silently dropping pressure.
-3. The material conversion is a calibration proxy. A uniaxial/biaxial membrane coupon calibration is still needed before asserting physical C10/D1 equivalence.
-4. IPC contact does not remove the need to inspect the 1.5 s mesh and contact diagnostics visually.
+## Current evidence boundary
 
-## Alternative if the local IPC hook or Genesis runtime is unavailable
+This commit contains the code/config/report corrections. The repository environment cannot execute the user's local Windows Genesis 1.6 CUDA installation or access `D:/Genesis`; therefore it does not claim:
+- that the 100-step zero-load invariance test has passed;
+- that the positive-pressure probe passes on the local GPU;
+- that the corrected 1.5 s run has been produced;
+- that step 0/step 1 lip continuity has been demonstrated.
 
-Use a standalone libuipc/pyuipc CUDA scene with a triangle mesh, a native shell constitution (NeoHookeanShell if the installed binding exposes it), FiniteElementExternalForce, and an Animator callback. This remains a real implicit IPC/FEM solve and can reuse the same surface mesh, pressure nodal-force assembly, gas state, and acceptance CSV. It is preferable to returning to PBD or prescribing a kinematic front trajectory.
+The run remains `NOT_CLAIMABLE` until the user supplies the local selfcheck JSON and the 1.5 s CSV/JSON. Keep `not_claimable`, `resolution_proxy`, `leakage_modeled=false`, and `gas_csv_status=PENDING_LOCAL` in the runtime report.
