@@ -160,9 +160,25 @@ def close_for_audit(vertices, faces, s1, cfg):
         signed = -signed
     return membrane, closed, float(signed)
 
+def gas_cross_section_area(cfg):
+    """Projected area of the pressurized annular gap between outer wall and inner tail.
+
+    The pressure traction is applied to both sides of the continuous U-fold:
+    outward on the outer wall and inward on the inner tail. Its axial virtual
+    work therefore corresponds to this annular projected area, not the full
+    bore disk area.
+    """
+    g = cfg["geometry"]
+    radius = float(g["natural_radius_m"])
+    inner_radius = radius - 2.0 * float(g["lip_radius_m"])
+    if inner_radius <= 0.0 or inner_radius >= radius:
+        raise ValueError(f"Invalid U-fold gas annulus radii: R={radius}, r={inner_radius}")
+    return math.pi * (radius**2 - inner_radius**2)
+
+
 def axial_control_volume(cfg, lip_x, lip_x0):
-    radius = float(cfg["geometry"]["natural_radius_m"])
-    volume = float(cfg["gas"]["V0_m3"]) + math.pi * radius**2 * (lip_x - lip_x0)
+    area = gas_cross_section_area(cfg)
+    volume = float(cfg["gas"]["V0_m3"]) + area * (lip_x - lip_x0)
     if not math.isfinite(volume) or volume <= 0:
         raise ValueError(f"Axial control volume is not positive: {volume}")
     return volume
@@ -389,6 +405,13 @@ def selfcheck(cfg):
     assert min(len(outer_ids), len(lip_ids_material), len(tail_ids)) >= 20
     pressure_audit = pressure_force_decomposition(mesh.vertices, mesh.faces, face_tags, 1000.0, s1)
     assert all(pressure_audit["gas_side_direction_check"].values()), pressure_audit
+    annular_area = gas_cross_section_area(cfg)
+    lip_projected_area = pressure_audit["lip"]["sum_Fx_N"] / 1000.0
+    projected_area_ratio = lip_projected_area / annular_area
+    assert abs(projected_area_ratio - 1.0) <= 0.08, (
+        f"Pressure lip projected area {lip_projected_area:.6g} m^2 does not match "
+        f"gas annulus {annular_area:.6g} m^2 (ratio={projected_area_ratio:.4f})"
+    )
     zero_nodal = pressure_nodal_forces(mesh.vertices,mesh.faces,0.0,s1)
     assert np.count_nonzero(zero_nodal) == 0, "p=0 must produce an exactly zero nodal-force array"
     v0 = float(cfg["gas"]["V0_m3"])
@@ -430,6 +453,104 @@ def pressure_nodal_forces(current_positions, faces, pressure_pa, s1):
     for corner in range(3):
         np.add.at(nodal, faces[:, corner], tri_force/3.0)
     return nodal
+
+
+def pressure_nodal_forces_by_region(current_positions, faces, face_tags, pressure_pa, s1):
+    """Assemble pressure nodal forces separately for outer, lip and inner-tail faces."""
+    area, normals, _ = s1.triangle_geometry(current_positions, faces)
+    tri_force = float(pressure_pa) * area[:, None] * normals
+    result = {}
+    for tag, name in ((0, "outer"), (1, "lip"), (2, "inner_tail")):
+        mask = np.asarray(face_tags) == tag
+        nodal = np.zeros_like(current_positions, dtype=np.float64)
+        if np.any(mask):
+            selected_faces = np.asarray(faces, dtype=np.int64)[mask]
+            selected_force = tri_force[mask] / 3.0
+            for corner in range(3):
+                np.add.at(nodal, selected_faces[:, corner], selected_force)
+        result[name] = nodal
+    return result
+
+
+def build_hinge_topology(faces):
+    """Build interior-edge/adjacent-face pairs for a discrete bending-energy audit."""
+    edge_faces = {}
+    for fi, tri in enumerate(np.asarray(faces, dtype=np.int64)):
+        for a, b in ((tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])):
+            edge = (int(min(a, b)), int(max(a, b)))
+            edge_faces.setdefault(edge, []).append(fi)
+    hinges = [(edge, adjacent) for edge, adjacent in edge_faces.items() if len(adjacent) == 2]
+    if not hinges:
+        raise RuntimeError("No interior shell hinges available for bending-energy audit")
+    return (np.asarray([x[0] for x in hinges], dtype=np.int64),
+            np.asarray([x[1] for x in hinges], dtype=np.int64))
+
+
+def estimate_shell_energy(rest_positions, current_positions, faces, cfg, hinge_topology):
+    """Audit-only Green-strain membrane and dihedral-hinge energy estimates.
+
+    These are transparent discrete proxies, not Genesis/libuipc's exact
+    StrainLimitingBaraffWitkinShell potential or a material calibration.
+    """
+    rest = np.asarray(rest_positions, dtype=np.float64)
+    current = np.asarray(current_positions, dtype=np.float64)
+    tri0, tri1 = rest[faces], current[faces]
+    e10, e20 = tri0[:, 1] - tri0[:, 0], tri0[:, 2] - tri0[:, 0]
+    l10 = np.linalg.norm(e10, axis=1)
+    n0v = np.cross(e10, e20)
+    area0 = 0.5 * np.linalg.norm(n0v, axis=1)
+    valid = (l10 > 1e-14) & (area0 > 1e-18)
+    if not np.all(valid):
+        raise RuntimeError("Degenerate rest triangle in shell energy audit")
+    t10 = e10 / l10[:, None]
+    n0 = n0v / np.maximum(np.linalg.norm(n0v, axis=1)[:, None], 1e-30)
+    t20 = np.cross(n0, t10)
+    d20 = np.stack((np.einsum("ij,ij->i", e20, t10),
+                    np.einsum("ij,ij->i", e20, t20)), axis=1)
+    Dm = np.zeros((len(faces), 2, 2), dtype=np.float64)
+    Dm[:, 0, 0] = l10
+    Dm[:, 0, 1] = d20[:, 0]
+    Dm[:, 1, 1] = d20[:, 1]
+    invDm = np.linalg.inv(Dm)
+    e1 = tri1[:, 1] - tri1[:, 0]
+    e2 = tri1[:, 2] - tri1[:, 0]
+    Ds = np.stack((e1, e2), axis=2)
+    F = Ds @ invDm
+    C = np.einsum("nki,nkj->nij", F, F)
+    strain = 0.5 * (C - np.eye(2)[None, :, :])
+    tr = np.trace(strain, axis1=1, axis2=2)
+    E = float(cfg["material"]["E_Genesis_Pa"])
+    nu = float(cfg["material"]["nu"])
+    h = float(cfg["material"]["thickness_m"])
+    density = E / (2.0 * (1.0 + nu)) * (
+        np.einsum("nij,nij->n", strain, strain) +
+        (nu / (1.0 - nu)) * tr**2)
+    stretch_energy = float(np.sum(density * h * area0))
+
+    edge_ids, adjacent_faces = hinge_topology
+    def face_normals_and_areas(tri):
+        cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        mag = np.linalg.norm(cross, axis=1)
+        return cross / np.maximum(mag[:, None], 1e-30), 0.5 * mag
+    n_rest, a_rest = face_normals_and_areas(tri0)
+    n_now, a_now = face_normals_and_areas(tri1)
+    er0 = rest[edge_ids[:, 1]] - rest[edge_ids[:, 0]]
+    er1 = current[edge_ids[:, 1]] - current[edge_ids[:, 0]]
+    l_edge0 = np.linalg.norm(er0, axis=1)
+    l_edge1 = np.linalg.norm(er1, axis=1)
+    f0, f1 = adjacent_faces[:, 0], adjacent_faces[:, 1]
+    cos0 = np.clip(np.einsum("ij,ij->i", n_rest[f0], n_rest[f1]), -1.0, 1.0)
+    cos1 = np.clip(np.einsum("ij,ij->i", n_now[f0], n_now[f1]), -1.0, 1.0)
+    theta0, theta1 = np.arccos(cos0), np.arccos(cos1)
+    delta_theta = theta1 - theta0
+    dual_height = (2.0 * a_now[f0] + 2.0 * a_now[f1]) / np.maximum(l_edge1, 1e-15)
+    hinge_weight = l_edge1 / np.maximum(dual_height, 1e-15)
+    D = float(cfg["material"]["bending_stiffness_Nm"])
+    bending_energy = float(0.5 * D * np.sum(hinge_weight * delta_theta**2))
+    return {"stretch_energy_estimate_J": stretch_energy,
+            "bending_energy_estimate_J": bending_energy,
+            "elastic_energy_estimate_J": stretch_energy + bending_energy,
+            "energy_model": "Green_strain_membrane_plus_dihedral_hinge_proxy_not_native_IPC_shell_energy"}
 
 
 def _unique_spatial_map(source_positions, query_positions, max_distance_m, label):
@@ -752,6 +873,10 @@ def run_genesis(cfg, args):
 
     force_state = {"forces":None}
     hook_state = {"vertex_count":0,"animator_registered":False,"animator_calls":0}
+    # Initialize every gate before any runtime branch; report generation must
+    # never fail with an unbound acceptance variable after a valid CSV exists.
+    mapping_gate = False
+    force_mapping_gate = False
     restore_hook = install_ipc_surface_force_hook(uipc,force_state,cfg,hook_state,pin_root=True)
     try:
         material = gs.materials.FEM.Cloth(
@@ -796,6 +921,8 @@ def run_genesis(cfg, args):
         raise RuntimeError("Initial pressure triangle normals fail gas-side direction audit")
     lip_indices = identify_initial_lip_indices(rest,cfg)
     lip_x0 = find_lip_x(rest,lip_indices)
+    hinge_topology = build_hinge_topology(faces)
+    energy_audit = estimate_shell_energy(rest, rest, faces, cfg, hinge_topology)
     stable_reference_positions = rest.copy()
     previous_lip = lip_x0
     v0 = float(cfg["gas"]["V0_m3"])
@@ -829,18 +956,32 @@ def run_genesis(cfg, args):
         "lip_area_m2","lip_sum_Fx_N","lip_sum_Fradial_N","inner_tail_area_m2",
         "inner_tail_sum_Fx_N","inner_tail_sum_Fradial_N","virtual_root_area_m2",
         "virtual_root_pressure_force_N","unresolved_nonlocal_pairs",
-        "minimum_nonlocal_distance_mm","contact_audit_status","material_mapping_max_error_m","force_mapping_max_error_m"]
+        "minimum_nonlocal_distance_mm","contact_audit_status","material_mapping_max_error_m","force_mapping_max_error_m",
+        "dV_m3","gas_pressure_work_J","gas_pressure_work_full_bore_counterfactual_J",
+        "lip_axial_force_work_J","lip_pressure_vector_work_J","outer_pressure_work_J",
+        "inner_tail_pressure_work_J","total_pressure_surface_work_J","pressure_work_balance_residual_J",
+        "stretch_energy_estimate_J","bending_energy_estimate_J","elastic_energy_estimate_J"]
     start = time.perf_counter()
     with csv_path.open("w",newline="",encoding="utf-8") as stream:
         writer = csv.DictWriter(stream,fieldnames=columns)
         writer.writeheader()
+        step_audit_rows = []
+        cumulative_gas_work = cumulative_surface_work = 0.0
         for step in range(steps+1):
             pressure_applied_pa = pressure_pa
+            step_work = {"dV_m3":0.0,"gas_pressure_work_J":0.0,
+                "gas_pressure_work_full_bore_counterfactual_J":0.0,
+                "lip_axial_force_work_J":0.0,"lip_pressure_vector_work_J":0.0,
+                "outer_pressure_work_J":0.0,"inner_tail_pressure_work_J":0.0,
+                "total_pressure_surface_work_J":0.0,"pressure_work_balance_residual_J":0.0}
             if step>0:
                 current_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
                 current,raw_to_stable,mapping_error = map_current_to_stable(current_raw,stable_reference_positions,particle_size)
                 validate_topology_mapping(faces_raw,raw_to_stable,faces,"per-step Genesis material topology")
-                nodal_stable = pressure_nodal_forces(current,membrane_faces,pressure_pa,s1)
+                pre_step_positions = current.copy()
+                regional_nodal_forces = pressure_nodal_forces_by_region(
+                    current, membrane_faces, face_tags, pressure_pa, s1)
+                nodal_stable = sum(regional_nodal_forces.values())
                 if pressure_pa == 0.0 and np.count_nonzero(nodal_stable) != 0:
                     raise RuntimeError("Zero gauge pressure produced nonzero membrane nodal force")
                 force_state["forces"] = nodal_stable[raw_to_stable]
@@ -857,6 +998,25 @@ def run_genesis(cfg, args):
             lip_x = find_lip_x(current,lip_indices)
             increment = lip_x-previous_lip if step else 0.0
             if step:
+                area_cross = gas_cross_section_area(cfg)
+                dV = area_cross * increment
+                gas_work = pressure_applied_pa * dV
+                delta_positions = current - pre_step_positions
+                outer_work = float(np.sum(regional_nodal_forces["outer"] * delta_positions))
+                lip_vector_work = float(np.sum(regional_nodal_forces["lip"] * delta_positions))
+                tail_work = float(np.sum(regional_nodal_forces["inner_tail"] * delta_positions))
+                surface_work = outer_work + lip_vector_work + tail_work
+                lip_force_x = float(np.sum(regional_nodal_forces["lip"][:, 0]))
+                lip_axial_work = lip_force_x * increment
+                full_bore_work = pressure_applied_pa * math.pi * float(cfg["geometry"]["natural_radius_m"])**2 * increment
+                step_work = {"dV_m3":dV,"gas_pressure_work_J":gas_work,
+                    "gas_pressure_work_full_bore_counterfactual_J":full_bore_work,
+                    "lip_axial_force_work_J":lip_axial_work,"lip_pressure_vector_work_J":lip_vector_work,
+                    "outer_pressure_work_J":outer_work,"inner_tail_pressure_work_J":tail_work,
+                    "total_pressure_surface_work_J":surface_work,
+                    "pressure_work_balance_residual_J":gas_work-surface_work}
+                cumulative_gas_work += gas_work
+                cumulative_surface_work += surface_work
                 if increment < -float(cfg["contact"]["lip_monotonic_tolerance_m"]):
                     negative_lip_steps += 1
                 else:
@@ -887,7 +1047,8 @@ def run_genesis(cfg, args):
                 tail_short = initial_tail_span_mm-float(last_metrics["inner_tail_axial_span_mm"])
                 mismatch = abs(outer_adv-tail_short)
                 last_div = ""
-            writer.writerow({"step":step,"time_s":step*dt,"lip_x_m":lip_x,
+            energy_audit = estimate_shell_energy(rest, current, faces, cfg, hinge_topology)
+            writer_row = {"step":step,"time_s":step*dt,"lip_x_m":lip_x,
                 "lip_increment_m":increment,
                 "lip_nonnegative_fraction":nonnegative_lip_steps/max(1,step),
                 "outer_advance_mm":outer_adv,"inner_tail_shortening_mm":tail_short,
@@ -910,7 +1071,17 @@ def run_genesis(cfg, args):
                 "minimum_nonlocal_distance_mm":last_contact.get("minimum_nonlocal_distance_mm"),
                 "contact_audit_status":contact_label,
                 "material_mapping_max_error_m":hook_state.get("last_material_mapping_max_error_m"),
-                "force_mapping_max_error_m":hook_state.get("last_force_mapping_max_error_m","")})
+                "force_mapping_max_error_m":hook_state.get("last_force_mapping_max_error_m",""),
+                **step_work,
+                **energy_audit}
+            writer.writerow(writer_row)
+            if step <= 1:
+                step_audit_rows.append({k: writer_row.get(k) for k in (
+                    "step","time_s","lip_x_m","lip_increment_m","p_applied_Pa","p_gauge_Pa",
+                    "dV_m3","gas_pressure_work_J","lip_axial_force_work_J",
+                    "total_pressure_surface_work_J","pressure_work_balance_residual_J",
+                    "stretch_energy_estimate_J","bending_energy_estimate_J","elastic_energy_estimate_J",
+                    "material_mapping_max_error_m","force_mapping_max_error_m")})
             previous_lip = lip_x
             stable_reference_positions = current.copy()
             if step and step%1000==0:
@@ -976,7 +1147,7 @@ def run_genesis(cfg, args):
             "ipc_solver":"IPCCoupler native CCD; visual review remains mandatory"},
         "FEM_constitutive_backend":{"pass":bool(material_model_gate),"runtime_shell_constitution":shell_type,
             "required":"StrainLimitingBaraffWitkinShell","C10_D1_mapping":"calibration_proxy_not_equivalence"},
-        "vertex_identity_mapping":{"pass":bool(mapping_gate),"method":"per-step one-to-one nearest geometric anchors",
+        "vertex_identity_mapping":{"pass":bool(mapping_gate),"method":"identity-first then Hungarian one-to-one geometric anchors",
             "max_mapping_error_m":hook_state.get("last_material_mapping_max_error_m"),
             "initial_mapping_error_m":initial_map_error,"final_mapping_error_m":final_mapping_error},
         "native_pressure_force":{"pass":bool(force_gate),
@@ -1021,7 +1192,10 @@ def run_genesis(cfg, args):
             "outer_advance_mm":outer_advance,"inner_tail_shortening_mm":tail_shortening,
             "recruitment_mismatch_mm":recruitment_mismatch,"initial_inner_tail_span_mm":initial_tail_span_mm,
             **final_metrics},
-        "gas":{"control_volume":"V0 + A_cross*(lip_x-lip_x0)",
+        "gas":{"control_volume":"V0 + A_annulus*(lip_x-lip_x0)",
+            "A_cross_m2":gas_cross_section_area(cfg),
+            "A_cross_definition":"pi*(R_outer^2-r_inner_tail^2); consistent with annular pressure traction",
+            "full_bore_area_counterfactual_m2":math.pi*float(cfg["geometry"]["natural_radius_m"])**2,
             "divergence_volume_role":"audit_only_never_pressure_feedback",
             "V0_m3":v0,"V_axial_final_m3":volume,"V_divergence_final_audit_m3":last_div if 'last_div' in locals() else None,
             "p_gauge_final_Pa":gas["p_gauge_Pa"],"p_absolute_final_Pa":gas["p_absolute_Pa"],
@@ -1038,6 +1212,15 @@ def run_genesis(cfg, args):
             "contact_d_hat_film_thickness_ratio":float(cfg["contact"]["contact_d_hat"]["thickness_ratio"]),
             "contact_d_hat_classification":"resolution_proxy_not_physical_parameter",
             "visual_review_required":True},
+        "work_audit":{"step0_step1":step_audit_rows,
+            "cumulative_gas_pressure_work_J":cumulative_gas_work,
+            "cumulative_pressure_surface_work_J":cumulative_surface_work,
+            "cumulative_work_balance_residual_J":cumulative_gas_work-cumulative_surface_work,
+            "final_stretch_energy_estimate_J":energy_audit["stretch_energy_estimate_J"],
+            "final_bending_energy_estimate_J":energy_audit["bending_energy_estimate_J"],
+            "final_elastic_energy_estimate_J":energy_audit["elastic_energy_estimate_J"],
+            "energy_method":energy_audit["energy_model"],
+            "warning":"energy estimates are audit proxies, not native Genesis/libuipc shell potential"},
         "acceptance":acceptance,"acceptance_numeric_gates_pass":bool(all(all_gates)),
         "files":{"gas_contact_csv":str(csv_path),"initial_mesh_obj":str(obj_path)},
         "runtime_acceptance":"NOT_CLAIMABLE: local Genesis 1.6 GPU/IPC run and visual contact review required",
