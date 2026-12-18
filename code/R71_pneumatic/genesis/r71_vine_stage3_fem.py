@@ -682,6 +682,8 @@ def run_genesis(cfg, args):
         float(cfg["gas"]["R_specific_J_kgK"])*float(cfg["gas"]["temperature_K"]))
     mass = rho_air*v0
     gas = gas_state(cfg,mass,volume)
+    if abs(float(gas["p_gauge_Pa"])) < 1e-8:
+        gas["p_gauge_Pa"] = 0.0
     pressure_pa = gas["p_gauge_Pa"]
     audit_stride = int(cfg["contact"]["audit_stride_steps"])
     initial_tail_span_mm = float(np.ptp(rest[tail_indices,0]))*1000
@@ -698,7 +700,7 @@ def run_genesis(cfg, args):
     csv_path.parent.mkdir(parents=True,exist_ok=True)
     columns = ["step","time_s","lip_x_m","lip_increment_m","lip_nonnegative_fraction",
         "outer_advance_mm","inner_tail_shortening_mm","recruitment_mismatch_mm",
-        "V_axial_control_m3","V_divergence_audit_m3","p_gauge_Pa","p_absolute_Pa",
+        "V_axial_control_m3","V_divergence_audit_m3","p_applied_Pa","p_gauge_Pa","p_absolute_Pa",
         "Q_free_air_L_min","mdot_kg_s","outer_OD_mm","inner_tail_OD_mm",
         "inner_tail_axial_span_mm","outer_area_m2","outer_sum_Fx_N","outer_sum_Fradial_N",
         "lip_area_m2","lip_sum_Fx_N","lip_sum_Fradial_N","inner_tail_area_m2",
@@ -710,6 +712,7 @@ def run_genesis(cfg, args):
         writer = csv.DictWriter(stream,fieldnames=columns)
         writer.writeheader()
         for step in range(steps+1):
+            pressure_applied_pa = pressure_pa
             if step>0:
                 current_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
                 current,raw_to_stable,mapping_error = map_current_to_stable(current_raw,stable_reference_positions,particle_size)
@@ -763,7 +766,7 @@ def run_genesis(cfg, args):
                 "outer_advance_mm":outer_adv,"inner_tail_shortening_mm":tail_short,
                 "recruitment_mismatch_mm":mismatch,"V_axial_control_m3":volume,
                 "V_divergence_audit_m3":last_div,
-                "p_gauge_Pa":pressure_pa,"p_absolute_Pa":gas["p_absolute_Pa"],
+                "p_applied_Pa":pressure_applied_pa,"p_gauge_Pa":pressure_pa,"p_absolute_Pa":gas["p_absolute_Pa"],
                 "Q_free_air_L_min":gas["Q_free_air_L_min"],"mdot_kg_s":gas["mdot_kg_s"],
                 **last_metrics,
                 "outer_area_m2":last_pressure_audit["outer"]["area_m2"],
