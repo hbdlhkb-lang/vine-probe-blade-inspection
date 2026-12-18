@@ -791,6 +791,8 @@ def run_genesis(cfg, args):
                 mass += gas["mdot_kg_s"]*dt
                 gas = gas_state(cfg,mass,volume)
                 pressure_pa = gas["p_gauge_Pa"]
+                if pressure_pa >= float(cfg["gas"]["frozen_working_pressure_Pa"]):
+                    pressure_reached_working = True
                 if pressure_pa > float(cfg["gas"]["frozen_working_pressure_Pa"]):
                     pressure_limit_exceeded = True
             contact_label = ""
@@ -868,7 +870,8 @@ def run_genesis(cfg, args):
     force_mapping_gate = hook_state.get("last_force_mapping_max_error_m",float("inf")) <= max(0.75*particle_size,1e-6)
     force_gate = bool(hook_state["animator_registered"] and hook_state.get("animator_calls",0)>0 and hook_state.get("last_force_norm_N",0.0)>0.0 and force_mapping_gate)
     pressure_gate = (cfg["gas"]["state_equation"]=="p_absolute=m*R*T/V" and
-        cfg["gas"]["divergence_volume_role"]=="audit_only_never_pressure_feedback")
+        cfg["gas"]["divergence_volume_role"]=="audit_only_never_pressure_feedback" and
+        pressure_reached_working)
     coupler = None
     for candidate in (getattr(scene,"_sim",None),getattr(scene,"sim",None)):
         if candidate is not None:
@@ -888,6 +891,9 @@ def run_genesis(cfg, args):
         "material_recruitment_balance":{"pass":bool(recruit_gate),"outer_advance_mm":outer_advance,
             "inner_tail_shortening_mm":tail_shortening,"mismatch_mm":recruitment_mismatch},
         "pressure_from_pump_and_pV_mRT_only":{"pass":bool(pressure_gate),
+            "working_pressure_target_Pa":float(cfg["gas"]["frozen_working_pressure_Pa"]),
+            "working_pressure_reached":bool(pressure_reached_working),
+            "final_gauge_pressure_Pa":float(pressure_pa),
             "pump_curve":"Q=max(0,16.5-11.25*p_bar_gauge) L/min",
             "gas_law":"p_absolute=m*R*T/V_axial","divergence_volume_feedback":False},
         "contact_and_visual_penetration":{"status":"BLOCKED_RESIDUAL" if not contact_gate else "PENDING_VISUAL_REVIEW",
@@ -946,6 +952,7 @@ def run_genesis(cfg, args):
             "p_gauge_final_Pa":gas["p_gauge_Pa"],"p_absolute_final_Pa":gas["p_absolute_Pa"],
             "Q_free_air_final_L_min":gas["Q_free_air_L_min"],
             "pressure_exceeded_frozen_13_79kPa":pressure_limit_exceeded,
+            "working_pressure_reached":pressure_reached_working,
             "pump_curve":"Q=max(0,16.5-11.25*p_bar_gauge) L/min",
             "state_equation":"p_absolute=m*R*T/V_axial"},
         "pressure_face_decomposition_initial_1kPa":initial_pressure_audit,
