@@ -33,7 +33,7 @@ def make_stage1_config(cfg):
     base = load_stage1().load_config()
     base["geometry"].update(cfg["geometry"])
     base["resolution"]["particle_size_mm"] = [cfg["resolution"]["particle_size_mm"]]
-    base["material"]["rho_area_kg_m2_target"] = cfg["material"]["rho_area_kg_m2"]
+    base["material"]["rho_area_kg_m2_target"] = float(cfg["material"]["rho_kg_m3"]) * float(cfg["material"]["thickness_m"])
     return base
 
 def build_initial_mesh(cfg):
@@ -302,7 +302,7 @@ def contact_audit(rest_positions, current_positions, particle_size_m, chunk_size
             "audit_chunk_size": max(1, int(chunk_size)),
             "pair_storage": "bounded_per_particle_batches_no_global_pair_set",
             "minimum_nonlocal_distance_mm": None if minimum == float("inf") else minimum*1000,
-            "native_genesis_particle_collision": "enabled_by_PBD_solver",
+            "native_genesis_particle_collision": "not_claimed; IPC shell collision backend",
             "triangle_level_CCD": "DEFERRED_NOT_IMPLEMENTED"}
 
 def selfcheck(cfg):
@@ -366,29 +366,55 @@ def pressure_nodal_forces(current_positions, faces, pressure_pa, s1):
     return nodal
 
 
-def install_ipc_surface_force_hook(uipc, force_state, cfg, hook_state, pin_root=True):
-    """Inject time-varying nodal traction through libuipc FiniteElementExternalForce.
+def _unique_spatial_map(source_positions, query_positions, max_distance_m, label):
+    """Return query-index -> source-index bijection using live geometric anchors."""
+    from scipy.spatial import cKDTree
+    source = np.asarray(source_positions, dtype=np.float64)
+    query = np.asarray(query_positions, dtype=np.float64)
+    if source.shape != query.shape or source.ndim != 2 or source.shape[1] != 3:
+        raise RuntimeError(f"{label}: source/query vertex shapes differ: {source.shape} vs {query.shape}")
+    distances, indices = cKDTree(source).query(query, k=1)
+    if len(np.unique(indices)) != len(indices):
+        raise RuntimeError(f"{label}: nearest-anchor mapping is not one-to-one")
+    max_d = float(np.max(distances)) if len(distances) else 0.0
+    if max_d > float(max_distance_m):
+        raise RuntimeError(f"{label}: anchor drift {max_d:.6g} m exceeds {max_distance_m:.6g} m")
+    return np.asarray(indices, dtype=np.int64), max_d
 
-    Genesis FEMSolver is bypassed by IPCCoupler; Genesis Custom force fields therefore
-    are not the FEM load path. This hook installs the native libuipc FEM external-force
-    constitution before IPC world initialization, then updates its per-vertex force
-    attribute from the IPC Animator each frame.
-    """
-    from genesis.engine.couplers import IPCCoupler
+
+def map_current_to_stable(current_positions, previous_stable_positions, particle_size_m):
+    """Map a potentially permuted current array onto persistent material IDs."""
+    current = np.asarray(current_positions, dtype=np.float64)
+    stable_to_current, max_d = _unique_spatial_map(
+        current, previous_stable_positions, max(0.75*particle_size_m, 1e-6),
+        "Genesis-to-stable material mapping")
+    stable = current[stable_to_current]
+    current_to_stable = np.empty(len(current), dtype=np.int64)
+    current_to_stable[stable_to_current] = np.arange(len(current), dtype=np.int64)
+    return stable, current_to_stable, max_d
+
+
+def install_ipc_surface_force_hook(uipc, force_state, cfg, hook_state, pin_root=True):
+    """Attach native IPC nodal loads, remapping by live positions, never array order."""
+    from genesis.engine.simulator import IPCCoupler
     original_trimesh = uipc.geometry.trimesh
     original_add_fem = IPCCoupler._add_fem_entities_to_ipc
 
     def patched_trimesh(vertices, triangles, *args, **kwargs):
+        verts = np.asarray(vertices, dtype=np.float64)
         mesh = original_trimesh(vertices, triangles, *args, **kwargs)
         force_const = uipc.constitution.FiniteElementExternalForce()
         force_const.apply_to(mesh, np.zeros(3, dtype=np.float64))
         force_attr = mesh.vertices().find("external_force")
         force_mask = mesh.vertices().find("external_force/is_constrained")
         if force_attr is None or force_mask is None:
-            raise RuntimeError("libuipc did not create external_force and external_force/is_constrained vertex attributes")
+            raise RuntimeError("libuipc did not create external_force and external_force/is_constrained")
+        uipc.view(force_attr).reshape(len(verts), -1)[:] = 0.0
         uipc.view(force_mask)[:] = 1
+        # The force buffer exists before Genesis builds the IPC animator.
+        force_state["forces"] = np.zeros((len(verts), 3), dtype=np.float64)
+        force_state["source_positions"] = verts.copy()
         if pin_root:
-            verts = np.asarray(vertices, dtype=np.float64)
             (root_idx, _), _ = boundary_rings_for_audit(verts, cfg)
             fixed_attr = mesh.vertices().find(uipc.builtin.is_fixed)
             if fixed_attr is None:
@@ -396,35 +422,52 @@ def install_ipc_surface_force_hook(uipc, force_state, cfg, hook_state, pin_root=
             uipc.view(fixed_attr)[:] = 0
             uipc.view(fixed_attr)[root_idx] = 1
             hook_state["root_fixed_vertex_count"] = int(len(root_idx))
-        hook_state["vertex_count"] = int(len(vertices))
+        hook_state["vertex_count"] = int(len(verts))
         hook_state["force_constitution"] = type(force_const).__name__
         return mesh
 
     def patched_add_fem_entities(self):
         original_add_fem(self)
-        obj = self._ipc_objects.find("cloth_0_0")
-        if obj is None:
+        found = self._ipc_objects.find("cloth_0_0")
+        if found is None:
             raise RuntimeError("Cannot find IPC cloth object 'cloth_0_0' for pressure animator")
+        obj = found[0] if isinstance(found, (list, tuple)) else found
+
         def update_force(info):
             for slot in info.geo_slots():
                 geo = slot.geometry()
                 force_attr = geo.vertices().find("external_force")
                 force_mask = geo.vertices().find("external_force/is_constrained")
-                if force_attr is None or force_mask is None:
-                    raise RuntimeError("IPC geometry lost its native external-force attributes")
-                forces = force_state["forces"]
-                if forces is None or np.asarray(forces).shape != (hook_state["vertex_count"], 3):
-                    raise RuntimeError("Pressure nodal force buffer is missing or has wrong FEM vertex shape")
-                uipc.view(force_attr)[:] = np.asarray(forces, dtype=np.float64)
+                position_attr = geo.vertices().find(uipc.builtin.position)
+                if force_attr is None or force_mask is None or position_attr is None:
+                    raise RuntimeError("IPC geometry missing position/external_force attributes")
+                forces = force_state.get("forces")
+                source_positions = force_state.get("source_positions")
+                if forces is None or source_positions is None:
+                    raise RuntimeError("IPC force source buffer was not initialized")
+                forces = np.asarray(forces, dtype=np.float64)
+                source_positions = np.asarray(source_positions, dtype=np.float64)
+                if forces.shape != (hook_state["vertex_count"], 3):
+                    raise RuntimeError(f"Pressure force buffer shape mismatch: {forces.shape}")
+                ipc_positions = to_numpy(uipc.view(position_attr)).reshape(-1, 3)
+                ipc_to_source, mapping_error = _unique_spatial_map(
+                    source_positions, ipc_positions,
+                    max(0.75*float(cfg["resolution"]["particle_size_mm"])/1000.0, 1e-6),
+                    "Genesis-to-IPC force-buffer mapping")
+                ipc_forces = forces[ipc_to_source]
+                uipc.view(force_attr).reshape(len(ipc_forces), -1)[:] = ipc_forces
                 uipc.view(force_mask)[:] = 1
+                hook_state["last_force_mapping_max_error_m"] = mapping_error
                 hook_state["animator_calls"] = int(hook_state.get("animator_calls", 0)) + 1
-                hook_state["last_force_norm_N"] = float(np.linalg.norm(forces))
+                hook_state["last_force_norm_N"] = float(np.linalg.norm(ipc_forces))
+                hook_state["last_force_max_abs_N"] = float(np.max(np.abs(ipc_forces))) if ipc_forces.size else 0.0
+
         self._ipc_animator.insert(obj, update_force)
         hook_state["animator_registered"] = True
-        hook_state.setdefault("animator_calls", 0)
 
     uipc.geometry.trimesh = patched_trimesh
     IPCCoupler._add_fem_entities_to_ipc = patched_add_fem_entities
+
     def restore():
         uipc.geometry.trimesh = original_trimesh
         IPCCoupler._add_fem_entities_to_ipc = original_add_fem
@@ -449,7 +492,7 @@ def run_ipc_force_probe(cfg):
         restore = install_ipc_surface_force_hook(uipc,state,cfg,hook,pin_root=False)
         try:
             sim = gs.options.SimOptions(dt=1e-4,substeps=1,gravity=(0.0,0.0,0.0))
-            fem = gs.options.FEMOptions(dt=1e-4,damping=0.0,use_implicit_solver=True)
+            fem = gs.options.FEMOptions(dt=1e-4,damping=0.0,use_implicit_solver=False)
             scene = gs.Scene(sim_options=sim,fem_options=fem,
                              coupler_options=gs.options.IPCCouplerOptions(),show_viewer=False)
             cloth = scene.add_entity(
@@ -474,13 +517,13 @@ def run_ipc_force_probe(cfg):
             if holder is not None:
                 coupler = getattr(holder,"coupler",None) or getattr(holder,"_coupler",None)
                 if coupler is not None: break
-        shell_type = type(getattr(coupler,"_ipc_nks",None)).__name__ if coupler is not None else "UNKNOWN"
+        shell_type = type(getattr(coupler,"_ipc_strain_limiting_shell",None)).__name__ if coupler is not None else "UNKNOWN"
         force_ok = bool(hook["animator_registered"] and hook.get("animator_calls",0)>=1 and dz>1e-10)
-        shell_ok = "NeoHookean" in shell_type
+        shell_ok = "StrainLimitingBaraffWitkinShell" in shell_type
         if not force_ok or not shell_ok:
             return {"status":"FAIL","animator_registered":hook["animator_registered"],
                     "mean_delta_z_m":dz,"runtime_shell_constitution":shell_type,
-                    "force_effect_pass":force_ok,"NeoHookeanShell_pass":shell_ok,"hook":hook}
+                    "force_effect_pass":force_ok,"StrainLimitingBaraffWitkinShell_pass":shell_ok,"hook":hook}
         return {"status":"PASS","animator_registered":True,"mean_delta_z_m":dz,
                 "runtime_shell_constitution":shell_type,
                 "force_constitution":hook.get("force_constitution"),
@@ -703,7 +746,7 @@ def run_genesis(cfg, args):
             "unresolved_vertex_pairs":contact_pairs,"visual_review_required":True,
             "ipc_solver":"IPCCoupler native CCD; visual review remains mandatory"},
         "FEM_constitutive_backend":{"pass":bool(material_model_gate),"runtime_shell_constitution":shell_type,
-            "required":"NeoHookeanShell","C10_D1_mapping":"calibration_proxy_not_equivalence"},
+            "required":"StrainLimitingBaraffWitkinShell","C10_D1_mapping":"calibration_proxy_not_equivalence"},
         "native_pressure_force":{"pass":bool(force_gate),
             "animator_calls":int(hook_state.get("animator_calls",0)),
             "mechanism":"libuipc FiniteElementExternalForce + per-vertex IPC Animator",
