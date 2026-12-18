@@ -252,10 +252,26 @@ def analytic_cylinder_volume_test(radius=0.02425, length=0.30, n=96):
     area,normals,_=triangle_geometry(v,f)
     side_normals=normals[:2*n]
     radial=np.asarray(v)[np.asarray(f[:2*n])].mean(axis=1)[:,1:]
-    if np.mean(np.einsum("ij,ij->i",side_normals[:,1:],radial)) <= 0:
-        raise AssertionError("cylinder side normals are not outward")
+    # The cylinder axis is x; side normals have no axial component. Compare
+    # only their y/z components with the y/z radial vector (both N x 2).
+    side_normal_yz=side_normals[:,1:]
+    if side_normal_yz.shape != radial.shape or radial.shape != (2*n,2):
+        raise AssertionError(f"normal/radial shape mismatch: {side_normal_yz.shape} vs {radial.shape}")
+    radial_dot=np.einsum("ij,ij->i",side_normal_yz,radial)
+    if np.any(np.abs(side_normals[:,0]) > 1e-10):
+        raise AssertionError("cylinder side normal has unexpected axial component")
+    if np.any(radial_dot <= 0.0):
+        raise AssertionError("cylinder side normals are not outward on every face")
+    # Positive internal gauge pressure must act along the verified outward normal.
+    side_faces=f[:2*n]
+    _,side_force,_,_=pressure_face_forces(v,side_faces,1000.0)
+    pressure_dot=np.einsum("ij,ij->i",side_force,side_normals)
+    if np.any(pressure_dot <= 0.0):
+        raise AssertionError("positive pressure traction is not outward on every side face")
     return {"volume_m3":measured,"analytic_m3":exact,"relative_error":abs(measured-exact)/exact,
-            "outward_normal":True}
+            "outward_normal":True,"min_radial_normal_dot":float(radial_dot.min()),
+            "min_pressure_normal_dot_N":float(pressure_dot.min()),
+            "side_normal_shape":list(side_normal_yz.shape),"radial_shape":list(radial.shape)}
 
 
 def zero_pressure_controls(cfg: dict):

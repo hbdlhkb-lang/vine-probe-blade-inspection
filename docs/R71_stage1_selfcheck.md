@@ -17,7 +17,7 @@ Scope: repository-side static checks and tests that do not require the user's Wi
 | Tip topology | STATIC_PASS (source-level) | Single continuous full-circumference surface; U-fold lip face tag; no cap. Mesh closure/contact still PENDING_LOCAL. |
 | Pressure face tags | STATIC_PASS (source-level) | Tags 0/1/2: outer wall, U-fold lip, inner tail. Root fixed ring is not a pressure-face tag. |
 | Remesh mapping | STATIC_PASS (source-level) | Mapping API accepts post-remesh vertices/faces and rejects unmatched vertices. Genesis extraction bridge PENDING_LOCAL. |
-| Divergence-theorem cylinder unit test | STATIC_PASS (implementation included; run locally) | `--selfcheck` invokes analytic closed-cylinder volume and outward-normal check. Actual execution here is PENDING_LOCAL. |
+| Divergence-theorem cylinder unit test | CI_NUMPY_PASS; LOCAL_RETEST_REQUIRED | GitHub Actions executes the pure-NumPy analytic-cylinder test. It checks signed volume, outward side normals component-wise (both arrays N×2), zero axial normal component, and positive pressure traction on every side face. The 4554ee0 snapshot had an N×3 vs N×2 `einsum` broadcast bug; the current regression test guards dimensions and signs. WorkBuddy reproduced `py_compile PASS`; WorkBuddy's earlier `--selfcheck` failed at this assertion and must be rerun after this fix. |
 | Pressure sign and triangle load | STATIC_PASS (source-level) | `F=p A n`, equal one-third nodal distribution; Custom callback returns acceleration after division by particle mass. |
 | Gas equation / pump curve | STATIC_PASS (source-level) | Explicit gauge/absolute names, ambient free-air density, mass balance, isothermal state equation. Coupled OpenModelica CSV is PENDING_LOCAL. |
 | Zero pressure, no gravity | STATIC_PASS (criteria defined) | Expect lip displacement approximately zero (numerical drift baseline); dynamic Genesis run PENDING_LOCAL. |
@@ -38,13 +38,18 @@ Then run the Genesis 1.6 adapter after confirming the installed API's post-remes
 
 ## Local-only items (PENDING_LOCAL)
 
-1. `py_compile` on the committed files.
+1. WorkBuddy must rerun `--selfcheck` on this exact new commit; the earlier `4554ee0` local run failed due to the now-fixed dimension mismatch. WorkBuddy has already confirmed `py_compile` PASS.
 2. Genesis 1.6 scene build, PBD cloth remesh extraction, stable face-to-particle mapping, and particle mass audit.
 3. Pressure callback registration and pressure-only motion direction.
 4. Zero-pressure no-gravity drift baseline and gravity-only sag control.
-5. Existing OpenModelica CSV export: the file `R71_gas_boundary.csv` is not present in the branch tree at commit time. Export it locally; do not fabricate it.
+5. OpenModelica CSV: remote GitHub `main` and this branch's tracked tree both do not contain `code/R71_pneumatic/openmodelica/R71_gas_boundary.csv`. WorkBuddy reports a 2071-row file in its local `main` working tree; that local file is not visible/tracked in the remote Git tree and must be preserved, not regenerated. If it already exists locally, validate it directly with `python code/R71_pneumatic/genesis/r71_vine_stage1.py --gas-csv code/R71_pneumatic/openmodelica/R71_gas_boundary.csv`. If only the genuine OpenModelica raw export `R71GasCircuit_res.csv` exists, from repository root run `python code/R71_pneumatic/openmodelica/export_gas_boundary.py code/R71_pneumatic/openmodelica/R71GasCircuit_res.csv code/R71_pneumatic/openmodelica/R71_gas_boundary.csv`, then run the validation command above. The export script converts the actual model output; never synthesize replacement rows.
 6. Mesh/contact convergence over particle_size 1.5–2.5 mm, dt 1e-4–2e-4 s, substeps 5–10, iterations >=20.
 7. Tensile specimen calibration for E≈208 MPa; self-friction and wall friction bench measurement.
+
+## Regression bug record
+
+- **Fixed in this commit:** the reported `np.einsum` broadcast mismatch (`side_normals` N×3 versus `radial` N×2) in the `4554ee0` snapshot. The corrected check compares `side_normals[:, 1:]` with the y/z radial vectors, verifies exact matching N×2 shapes, checks every side-face normal points radially outward, checks the axial normal component is approximately zero, and checks positive pressure traction points outward.
+- **WorkBuddy retest command:** `python code/R71_pneumatic/genesis/r71_vine_stage1.py --selfcheck` (run from repository root in the Windows Genesis 1.6 venv). `python -m py_compile code/R71_pneumatic/genesis/r71_vine_stage1.py` was independently reported PASS by WorkBuddy; this remote environment does not replace that local result.
 
 ## Explicit non-claims
 
