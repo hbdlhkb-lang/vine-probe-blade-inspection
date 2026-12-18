@@ -215,3 +215,8 @@ Then run each ablation into a separate output directory, changing only the named
 - A conservative inner-tail OD retention warning/gate flags retention below 80% of its initial value. This is a diagnostic threshold, not a material specification. Even if all numeric gates pass, the report status remains pending bench validation and is never labeled a physical pass.
 - The total gas-work minus total surface-work residual includes radial pressure work. For the axial area consistency check, use the separate gas-work minus lip-axial-work residual.
 - A Stage-1 triangulated surface calculation gives a lip projected-area / analytic annulus-area ratio of about 0.964; the selfcheck allows an 8% discretization band.
+
+
+### Reference support/contact geometry caveat
+
+The SOFA SheathAlone scene also creates a guide collision object under the sheath; the FullSystem scene additionally creates a catheter with its own collision surface. Stage 3 currently contains only the continuous membrane shell and its self-contact, with no separate guide/catheter collision partner. Thus the inward pressure direction on the inner tail is consistent with the reference, but the amount of inner-tail collapse is not validated against an equivalent support/contact environment. The contact/friction ablations should be followed by a separate support-sensitivity study only if the baseline/contact results indicate that the unsupported inner tail is the limiting mode; do not silently add a rigid mandrel or catheter to the frozen design.
