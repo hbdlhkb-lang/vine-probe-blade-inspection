@@ -127,3 +127,13 @@ span, recruitment, contact residual, and material correspondence gates. A
 mapping failure remains a hard stop: do not relax one-to-one correspondence
 tolerances or continue with guessed material IDs to manufacture a pressure
 trace. The local 1.5 s run and its CSV/JSON remain mandatory physical evidence.
+
+
+The retained vertex-distance proximity audit now uses the derived `contact_d_hat`
+as its current-position proximity threshold, while retaining particle spacing
+only to exclude pairs that were local neighbors in the rest mesh. Its output
+records both distances explicitly. This is still a **vertex-distance proxy**,
+not a count of native IPC contact constraints and not triangle-level CCD; a
+zero result is therefore necessary but not sufficient for visual contact
+acceptance. Do not interpret the former 2.5 mm audit threshold as the IPC
+barrier distance.
