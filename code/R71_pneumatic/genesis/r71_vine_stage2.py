@@ -311,6 +311,15 @@ def selfcheck(cfg):
     spacing = 2*math.pi*float(cfg["geometry"]["natural_radius_m"])/int(cfg["geometry"]["n_theta"])
     assert particle <= spacing + 1e-12
     assert math.isclose(float(cfg["material"]["stretch_compliance"]), 1e-12, rel_tol=0, abs_tol=1e-24)
+    lip_ids = identify_initial_lip_indices(mesh.vertices, cfg)
+    assert len(lip_ids) >= 20
+    _, tagged_faces, outer_ids, lip_material_ids, tail_ids = identify_material_region_tags(
+        mesh.vertices, mesh, cfg, mesh.faces)
+    assert len(tagged_faces) == len(mesh.faces)
+    assert min(len(outer_ids), len(lip_material_ids), len(tail_ids)) >= 20
+    pressure_audit = pressure_force_decomposition(
+        mesh.vertices, mesh.faces, tagged_faces, 1000.0, s1)
+    assert all(pressure_audit["gas_side_direction_check"].values()), pressure_audit
     n_outer = max(3, int(int(cfg["geometry"]["n_path"])*0.45))
     n_lip = max(8, int(int(cfg["geometry"]["n_path"])*0.10))
     lip_x0 = float(np.max(mesh.path_s[n_outer:n_outer+n_lip]))
@@ -328,6 +337,9 @@ def selfcheck(cfg):
             "particle_size_le_mesh_spacing": True,
             "stretch_compliance": float(cfg["material"]["stretch_compliance"]),
             "stretch_compliance_classification": "resolution_proxy_not_C10_D1_recovery",
+            "lip_candidate_count": int(len(lip_ids)),
+            "material_region_particle_counts": {"outer": int(len(outer_ids)), "lip": int(len(lip_material_ids)), "inner_tail": int(len(tail_ids))},
+            "pressure_face_decomposition_at_1kPa": pressure_audit,
             "lip_x0_m": lip_x0, "V0_m3": v0,
             "initial_gauge_pressure_Pa": initial["p_gauge_Pa"],
             "volume_control": "V0 + pi*R^2*(lip_x-lip_x0)",
@@ -425,6 +437,14 @@ def run_genesis(cfg, args):
     # volume. Pressure traction is intentionally evaluated on membrane_faces.
     if len(membrane_faces) != len(faces):
         raise RuntimeError("Pressure faces unexpectedly include virtual closure triangles")
+    particle_tags, face_tags, outer_indices, lip_material_indices, tail_indices = (
+        identify_material_region_tags(rest, initial_mesh, cfg, membrane_faces))
+    if len(face_tags) != len(membrane_faces) or set(np.unique(face_tags).tolist()) != {0, 1, 2}:
+        raise RuntimeError("Pressure-face material tagging failed")
+    initial_pressure_audit = pressure_force_decomposition(
+        rest, membrane_faces, face_tags, 1000.0, s1)
+    if not all(initial_pressure_audit["gas_side_direction_check"].values()):
+        raise RuntimeError(f"Pressure normals do not point from gas side as expected: {initial_pressure_audit}")
     rest_area, _, _ = s1.triangle_geometry(rest, membrane_faces)
     estimated_uniform_mass = float(np.sum(rest_area))*float(cfg["material"]["rho_area_kg_m2"])/len(rest)
     # Use Genesis' own per-particle mass computed by PBD2DEntity.sample():
@@ -452,7 +472,7 @@ def run_genesis(cfg, args):
                "unresolved_nonlocal_pairs","minimum_nonlocal_distance_mm","contact_audit_status"]
     audit_stride = int(cfg["contact"]["audit_stride_steps"])
     negative_lip_steps, pressure_limit_exceeded = 0, False
-    last_contact, last_div, last_metrics = {"status":"NOT_RUN"}, initial_div, diameter_metrics(rest,cfg,lip_x)
+    last_contact, last_div, last_metrics = {"status":"NOT_RUN"}, initial_div, diameter_metrics(rest,cfg,lip_x,outer_indices,tail_indices)
     start_time = time.perf_counter()
     with csv_path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=columns)
@@ -494,7 +514,7 @@ def run_genesis(cfg, args):
                 except Exception:
                     last_div = float("nan")
                     contact_label = contact_label + ";DIVERGENCE_AUDIT_INVALID"
-                last_metrics = diameter_metrics(current,cfg,lip_x)
+                last_metrics = diameter_metrics(current,cfg,lip_x,outer_indices,tail_indices)
             writer.writerow({"step":step,"time_s":step*dt,"lip_x_m":lip_x,
                 "lip_increment_m":increment,"V_axial_control_m3":volume,
                 "V_divergence_audit_m3":last_div if step%audit_stride==0 or step==steps else "",
@@ -520,7 +540,7 @@ def run_genesis(cfg, args):
     final_volume = axial_control_volume(cfg,final_lip,lip_x0)
     try: _, _, final_div = close_for_audit(final,faces,s1,cfg)
     except Exception: final_div = float("nan")
-    final_metrics = diameter_metrics(final,cfg,final_lip)
+    final_metrics = diameter_metrics(final,cfg,final_lip,outer_indices,tail_indices)
     result = {
       "stage":"R71_STAGE2_CONTACT",
       "status":"GENESIS_RUN_COMPLETED_PENDING_ENGINEERING_REVIEW",
