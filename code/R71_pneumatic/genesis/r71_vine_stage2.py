@@ -466,22 +466,45 @@ def run_genesis(cfg, args):
     pressure_pa = gas["p_gauge_Pa"]
     csv_path = Path(args.csv)
     csv_path.parent.mkdir(parents=True, exist_ok=True)
-    columns = ["step","time_s","lip_x_m","lip_increment_m","V_axial_control_m3",
-               "V_divergence_audit_m3","p_gauge_Pa","p_absolute_Pa","Q_free_air_L_min",
-               "mdot_kg_s","outer_OD_mm","inner_tail_OD_mm","inner_tail_axial_span_mm",
-               "unresolved_nonlocal_pairs","minimum_nonlocal_distance_mm","contact_audit_status"]
+    columns = ["step","time_s","lip_x_m","lip_increment_m","lip_nonnegative_fraction",
+               "outer_advance_mm","inner_tail_shortening_mm","recruitment_mismatch_mm",
+               "V_axial_control_m3","V_divergence_audit_m3","p_gauge_Pa","p_absolute_Pa",
+               "Q_free_air_L_min","mdot_kg_s","outer_OD_mm","inner_tail_OD_mm",
+               "inner_tail_axial_span_mm","outer_area_m2","outer_sum_Fx_N","outer_sum_Fradial_N",
+               "lip_area_m2","lip_sum_Fx_N","lip_sum_Fradial_N","inner_tail_area_m2",
+               "inner_tail_sum_Fx_N","inner_tail_sum_Fradial_N","virtual_root_area_m2",
+               "virtual_root_pressure_force_N","unresolved_nonlocal_pairs",
+               "minimum_nonlocal_distance_mm","contact_audit_status"]
     audit_stride = int(cfg["contact"]["audit_stride_steps"])
-    negative_lip_steps, pressure_limit_exceeded = 0, False
+    negative_lip_steps, nonnegative_lip_steps, pressure_limit_exceeded = 0, 0, False
+    initial_tail_span_mm = float(np.ptp(rest[tail_indices, 0])) * 1000.0
     last_contact, last_div, last_metrics = {"status":"NOT_RUN"}, initial_div, diameter_metrics(rest,cfg,lip_x,outer_indices,tail_indices)
+    audit_history = []
+    last_pressure_audit = pressure_force_decomposition(rest, membrane_faces, face_tags, pressure_pa, s1)
+    virtual_root_faces = virtual_closed_faces[len(membrane_faces):]
+    virtual_root_area_m2 = float(np.sum(s1.triangle_geometry(rest, virtual_root_faces)[0]))
     start_time = time.perf_counter()
     with csv_path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=columns)
         writer.writeheader()
         writer.writerow({"step":0,"time_s":0.0,"lip_x_m":lip_x,"lip_increment_m":0.0,
+                         "lip_nonnegative_fraction":1.0,"outer_advance_mm":0.0,
+                         "inner_tail_shortening_mm":0.0,"recruitment_mismatch_mm":0.0,
                          "V_axial_control_m3":volume,"V_divergence_audit_m3":last_div,
                          "p_gauge_Pa":pressure_pa,"p_absolute_Pa":gas["p_absolute_Pa"],
                          "Q_free_air_L_min":gas["Q_free_air_L_min"],"mdot_kg_s":gas["mdot_kg_s"],
-                         **last_metrics,"unresolved_nonlocal_pairs":0,
+                         **last_metrics,"outer_area_m2":last_pressure_audit["outer"]["area_m2"],
+                         "outer_sum_Fx_N":last_pressure_audit["outer"]["sum_Fx_N"],
+                         "outer_sum_Fradial_N":last_pressure_audit["outer"]["sum_Fradial_N"],
+                         "lip_area_m2":last_pressure_audit["lip"]["area_m2"],
+                         "lip_sum_Fx_N":last_pressure_audit["lip"]["sum_Fx_N"],
+                         "lip_sum_Fradial_N":last_pressure_audit["lip"]["sum_Fradial_N"],
+                         "inner_tail_area_m2":last_pressure_audit["inner_tail"]["area_m2"],
+                         "inner_tail_sum_Fx_N":last_pressure_audit["inner_tail"]["sum_Fx_N"],
+                         "inner_tail_sum_Fradial_N":last_pressure_audit["inner_tail"]["sum_Fradial_N"],
+                         "virtual_root_area_m2":virtual_root_area_m2,
+                         "virtual_root_pressure_force_N":0.0,
+                         "unresolved_nonlocal_pairs":0,
                          "minimum_nonlocal_distance_mm":"","contact_audit_status":"INITIAL"})
         for step in range(1, steps+1):
             current = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
@@ -494,8 +517,11 @@ def run_genesis(cfg, args):
             current = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
             lip_x = find_lip_x(current, lip_indices)
             increment = lip_x-previous_lip
-            if increment < -float(cfg["contact"]["lip_monotonic_tolerance_m"]):
+            lip_tol = float(cfg["contact"]["lip_monotonic_tolerance_m"])
+            if increment < -lip_tol:
                 negative_lip_steps += 1
+            else:
+                nonnegative_lip_steps += 1
             volume = axial_control_volume(cfg, lip_x, lip_x0)
 
             # Explicit gas update; no pressure or lip trajectory is imposed.
@@ -515,12 +541,44 @@ def run_genesis(cfg, args):
                     last_div = float("nan")
                     contact_label = contact_label + ";DIVERGENCE_AUDIT_INVALID"
                 last_metrics = diameter_metrics(current,cfg,lip_x,outer_indices,tail_indices)
+                last_pressure_audit = pressure_force_decomposition(
+                    current, membrane_faces, face_tags, pressure_pa, s1)
+                tail_span_now = float(last_metrics["inner_tail_axial_span_mm"])
+                outer_advance_now = (lip_x-lip_x0)*1000.0
+                tail_shortening_now = initial_tail_span_mm-tail_span_now
+                recruitment_mismatch_now = abs(outer_advance_now-tail_shortening_now)
+                audit_history.append({"time_s":step*dt, **last_metrics,
+                    "outer_advance_mm":outer_advance_now,
+                    "inner_tail_shortening_mm":tail_shortening_now,
+                    "recruitment_mismatch_mm":recruitment_mismatch_now})
+            else:
+                tail_span_now = float(last_metrics["inner_tail_axial_span_mm"])
+                outer_advance_now = (lip_x-lip_x0)*1000.0
+                tail_shortening_now = initial_tail_span_mm-tail_span_now
+                recruitment_mismatch_now = abs(outer_advance_now-tail_shortening_now)
             writer.writerow({"step":step,"time_s":step*dt,"lip_x_m":lip_x,
-                "lip_increment_m":increment,"V_axial_control_m3":volume,
+                "lip_increment_m":increment,
+                "lip_nonnegative_fraction":nonnegative_lip_steps/max(1,step),
+                "outer_advance_mm":outer_advance_now,
+                "inner_tail_shortening_mm":tail_shortening_now,
+                "recruitment_mismatch_mm":recruitment_mismatch_now,
+                "V_axial_control_m3":volume,
                 "V_divergence_audit_m3":last_div if step%audit_stride==0 or step==steps else "",
                 "p_gauge_Pa":pressure_pa,"p_absolute_Pa":gas["p_absolute_Pa"],
                 "Q_free_air_L_min":gas["Q_free_air_L_min"],"mdot_kg_s":gas["mdot_kg_s"],
-                **last_metrics,"unresolved_nonlocal_pairs":last_contact.get("unresolved_nonlocal_pairs",""),
+                **last_metrics,
+                "outer_area_m2":last_pressure_audit["outer"]["area_m2"] if step%audit_stride==0 or step==steps else "",
+                "outer_sum_Fx_N":last_pressure_audit["outer"]["sum_Fx_N"] if step%audit_stride==0 or step==steps else "",
+                "outer_sum_Fradial_N":last_pressure_audit["outer"]["sum_Fradial_N"] if step%audit_stride==0 or step==steps else "",
+                "lip_area_m2":last_pressure_audit["lip"]["area_m2"] if step%audit_stride==0 or step==steps else "",
+                "lip_sum_Fx_N":last_pressure_audit["lip"]["sum_Fx_N"] if step%audit_stride==0 or step==steps else "",
+                "lip_sum_Fradial_N":last_pressure_audit["lip"]["sum_Fradial_N"] if step%audit_stride==0 or step==steps else "",
+                "inner_tail_area_m2":last_pressure_audit["inner_tail"]["area_m2"] if step%audit_stride==0 or step==steps else "",
+                "inner_tail_sum_Fx_N":last_pressure_audit["inner_tail"]["sum_Fx_N"] if step%audit_stride==0 or step==steps else "",
+                "inner_tail_sum_Fradial_N":last_pressure_audit["inner_tail"]["sum_Fradial_N"] if step%audit_stride==0 or step==steps else "",
+                "virtual_root_area_m2":virtual_root_area_m2,
+                "virtual_root_pressure_force_N":0.0,
+                "unresolved_nonlocal_pairs":last_contact.get("unresolved_nonlocal_pairs",""),
                 "minimum_nonlocal_distance_mm":last_contact.get("minimum_nonlocal_distance_mm",""),
                 "contact_audit_status":contact_label})
             previous_lip = lip_x
