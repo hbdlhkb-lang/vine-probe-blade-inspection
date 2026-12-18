@@ -84,7 +84,7 @@
     "root_ring_tolerance_m": 0.001
   },
   "contact": {
-    "native_genesis_pbd_particle_self_collision": true,
+    "native_genesis_pbd_particle_self_collision": false,
     "target_distance_rule": "particle_size",
     "topology_exclusion_rule": "exclude pairs whose rest distance is <= particle_size, matching Genesis PBD collision kernel",
     "lip_radius_band_m": 0.0025,
@@ -114,10 +114,7 @@
       0,
       0
     ],
-    "applied_at": [
-      "SimOptions",
-      "PBDOptions"
-    ]
+    "applied_at": ["SimOptions"]
   },
   "acceptance": {
     "outer_OD_max_mm": 50,
@@ -132,7 +129,7 @@
   },
   "fem": {
     "damping": 0,
-    "use_implicit_solver": true
+    "use_implicit_solver": false
   },
   "ipc": {
     "coupler": "gs.options.IPCCouplerOptions()",
