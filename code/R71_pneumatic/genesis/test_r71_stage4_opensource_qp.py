@@ -37,6 +37,11 @@ class Stage4GasAndQPTests(unittest.TestCase):
         self.assertEqual(qp.G.shape, (6, 9))
         self.assertTrue(np.all(np.isfinite(qp.H)))
 
+    def test_pressure_softens_wrinkling_moment(self):
+        m0 = pressure_dependent_wrinkling_moment(0.2, 0.0, 1.0, 1e-5)
+        m1 = pressure_dependent_wrinkling_moment(0.2, 1e5, 1.0, 1e-5)
+        self.assertLess(m1, m0)
+
     def test_selfcheck(self):
         self.assertEqual(selfcheck()["status"], "PASS")
 
