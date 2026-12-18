@@ -58,3 +58,10 @@ Then run the Genesis 1.6 adapter after confirming the installed API's post-remes
 - No full-blade operation or experimental validation.
 - No claim that C10=50.3 MPa is equivalent to E=208 MPa without uniaxial calibration.
 - No claim that this commit completes or validates Genesis runtime coupling.\n- No claim that the constant-volume gas preview is physical or that its pressure curve is claimable.
+
+
+## Appendix — implementation observations (local Genesis 1.6 acceptance)
+
+1. **Zero-pressure particle-size control:** the frozen `particle_size_mm=[1.5,2.5]` upper endpoint (2.5 mm) exceeds the approximately 1.59 mm circumferential mesh edge at `n_theta=96`. Native PBD self-collision can separate adjacent particles: reported zero-pressure/zero-gravity drift was 1.58 mm at 30 steps and 3.59 mm at 300 steps. With 1.5 mm particles, reported 100-step drift was 0.65 mm and lip drift 0.052 mm. Therefore, zero-pressure controls must use particle sizes no larger than the mesh edge length. Results using 2.5 mm particles are labeled `resolution_proxy_drift` only, not physical drift.
+
+2. **Stage 2 explicit gas–solid coupling stability:** the reported explicit integration oscillated in pressure/volume and produced a false blow-up at `dt=2e-4 s`, while `dt=5e-5 s` was stable. Stage 2 reports must record this time-step stability criterion and identify the tested `dt`; stability at one step size must not be generalized to untested values.
