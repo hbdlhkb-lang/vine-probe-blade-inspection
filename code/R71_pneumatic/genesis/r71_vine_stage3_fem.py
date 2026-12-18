@@ -6,7 +6,7 @@ and triangle helpers, then uses Genesis FEM.Cloth and the IPC shell backend for 
 No prescribed pressure, lip trajectory, or diameter trajectory is used.
 """
 from __future__ import annotations
-import argparse, csv, importlib.util, json, math, sys, time, tempfile
+import argparse, csv, importlib.util, json, math, sys, time, tempfile, traceback
 from pathlib import Path
 from typing import Any
 import numpy as np
@@ -742,7 +742,8 @@ def run_genesis(cfg, args):
     last_pressure_audit = pressure_force_decomposition(rest,membrane_faces,face_tags,pressure_pa,s1)
     negative_lip_steps = 0
     nonnegative_lip_steps = 0
-    pressure_limit_exceeded = False\n    pressure_reached_working = False
+    pressure_limit_exceeded = False
+    pressure_reached_working = False
     audit_history = [{"time_s":0.0,**last_metrics}]
     csv_path = Path(args.csv)
     csv_path.parent.mkdir(parents=True,exist_ok=True)
@@ -985,7 +986,28 @@ def main():
         check = selfcheck(cfg)
         print(json.dumps(check,indent=2,ensure_ascii=False))
         return 0 if check.get("pass",False) and check.get("runtime_force_probe",{}).get("status")=="PASS" else 2
-    run_genesis(cfg,args)
+    try:
+        run_genesis(cfg,args)
+    except Exception as exc:
+        failure = {
+            "stage": "R71_STAGE3_FEM_SHELL",
+            "status": "HARD_STOP_PHYSICAL_ACCEPTANCE_FAILED",
+            "failure_type": type(exc).__name__,
+            "failure_message": str(exc),
+            "traceback": traceback.format_exc(),
+            "duration_requested_s": float(args.duration_s if args.duration_s is not None else cfg["time"]["duration_s"]),
+            "working_pressure_target_Pa": float(cfg["gas"]["frozen_working_pressure_Pa"]),
+            "working_pressure_reached": "NOT_EVALUATED_AFTER_HARD_STOP",
+            "contact_d_hat_m": resolve_contact_d_hat(cfg),
+            "contact_d_hat_film_thickness_ratio": float(cfg["contact"]["contact_d_hat"]["thickness_ratio"]),
+            "contact_d_hat_classification": "resolution_proxy_not_physical_parameter",
+            "csv_path": str(args.csv),
+            "diagnostic": "CSV contains only completed valid steps up to the hard stop; do not relax mapping or geometry tolerances to continue."
+        }
+        Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.report).write_text(json.dumps(failure, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(json.dumps(failure, indent=2, ensure_ascii=False))
+        return 3
     return 0
 
 if __name__ == "__main__":
