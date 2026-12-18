@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""R71 Stage 2: pressure-driven U-fold with Genesis PBD contact.
+
+Stage 1 is an immutable dependency. This runner imports its frozen geometry
+and triangle helpers, then uses Genesis PBD Cloth for membrane dynamics.
+No prescribed pressure, lip trajectory, or diameter trajectory is used.
+"""
+from __future__ import annotations
+import argparse, csv, importlib.util, json, math, sys, time
+from pathlib import Path
+from typing import Any
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+STAGE1_PATH = HERE / "r71_vine_stage1.py"
+CONFIG_PATH = HERE / "r71_vine_stage2_config.json"
+DEFAULT_REPORT = HERE / "artifacts" / "R71_stage2_report.json"
+DEFAULT_CSV = HERE / "artifacts" / "r71_stage2_gas_contact.csv"
+
+def load_stage1():
+    spec = importlib.util.spec_from_file_location("r71_vine_stage1_frozen", STAGE1_PATH)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Cannot load frozen Stage 1 module: {STAGE1_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+def make_stage1_config(cfg):
+    base = load_stage1().load_config()
+    base["geometry"].update(cfg["geometry"])
+    base["resolution"]["particle_size_mm"] = [cfg["resolution"]["particle_size_mm"]]
+    base["material"]["rho_area_kg_m2_target"] = cfg["material"]["rho_area_kg_m2"]
+    return base
+
+def build_initial_mesh(cfg):
+    s1 = load_stage1()
+    return s1, s1.build_u_fold_surface(make_stage1_config(cfg))
+
+def write_obj(path, vertices, faces):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as stream:
+        for v in vertices:
+            stream.write("v %.9g %.9g %.9g\n" % tuple(float(x) for x in v))
+        for f in faces:
+            stream.write("f %d %d %d\n" % tuple(int(x) + 1 for x in f))
+
+def to_numpy(value):
+    if hasattr(value, "detach"): value = value.detach()
+    if hasattr(value, "cpu"): value = value.cpu()
+    if hasattr(value, "numpy"): value = value.numpy()
+    return np.asarray(value)
+
+def boundary_loops(faces):
+    f = np.asarray(faces, dtype=np.int64)
+    all_edges = np.vstack((f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]))
+    unique, counts = np.unique(np.sort(all_edges, axis=1), axis=0, return_counts=True)
+    edges = unique[counts == 1]
+    adjacency = {}
+    for a, b in edges:
+        adjacency.setdefault(int(a), []).append(int(b))
+        adjacency.setdefault(int(b), []).append(int(a))
+    if not adjacency or any(len(v) != 2 for v in adjacency.values()):
+        raise ValueError("Open surface boundary is not a set of degree-2 loops")
+    unused = {tuple(sorted((int(a), int(b)))) for a, b in edges}
+    loops = []
+    while unused:
+        start, current = next(iter(unused))
+        loop, previous = [start], -1
+        while True:
+            candidates = adjacency[current]
+            nxt = candidates[0] if candidates[0] != previous else candidates[1]
+            unused.discard(tuple(sorted((current, nxt))))
+            if nxt == start: break
+            if nxt in loop: raise ValueError("Boundary loop contains repeated vertex")
+            loop.append(nxt)
+            previous, current = current, nxt
+        loops.append(loop)
+    return loops
+
+def close_for_audit(vertices, faces, s1):
+    """Virtual annulus closes the two open boundary loops for volume audit only."""
+    loops = boundary_loops(faces)
+    if len(loops) != 2:
+        raise ValueError(f"Expected two open boundary loops; found {len(loops)}")
+    loops = sorted(loops, key=lambda q: float(np.mean(vertices[q, 0])))
+    if len(loops[0]) != len(loops[1]):
+        raise ValueError("Boundary loops have unequal counts; divergence audit unavailable")
+    def angular_order(loop):
+        p = vertices[np.asarray(loop, dtype=np.int64)]
+        return np.asarray(loop, dtype=np.int64)[np.argsort(np.arctan2(p[:, 2], p[:, 1]))]
+    a, b = angular_order(loops[0]), angular_order(loops[1])
+    annulus, n = [], len(a)
+    for j in range(n):
+        k = (j + 1) % n
+        annulus.extend(((int(a[j]), int(a[k]), int(b[k])),
+                        (int(a[j]), int(b[k]), int(b[j]))))
+    closed = np.vstack((faces, np.asarray(annulus, dtype=np.int64)))
+    signed = s1.divergence_volume(vertices, closed)
+    if abs(signed) < 1e-12: raise ValueError("Virtual-closure volume is degenerate")
+    membrane = np.asarray(faces, dtype=np.int64).copy()
+    if signed < 0:
+        membrane[:, [1, 2]] = membrane[:, [2, 1]]
+        closed[:, [1, 2]] = closed[:, [2, 1]]
+        signed = -signed
+    return membrane, closed, float(signed)
+
+def axial_control_volume(cfg, lip_x, lip_x0):
+    radius = float(cfg["geometry"]["natural_radius_m"])
+    volume = float(cfg["gas"]["V0_m3"]) + math.pi * radius**2 * (lip_x - lip_x0)
+    if not math.isfinite(volume) or volume <= 0:
+        raise ValueError(f"Axial control volume is not positive: {volume}")
+    return volume
+
+def gas_state(cfg, mass_kg, volume_m3):
+    g = cfg["gas"]
+    p_abs = mass_kg * float(g["R_specific_J_kgK"]) * float(g["temperature_K"]) / volume_m3
+    p_gauge = p_abs - float(g["ambient_pressure_Pa"])
+    q_l_min = max(0.0, float(g["pump_Q0_L_min"]) -
+                  float(g["pump_slope_L_min_bar"]) * (p_gauge / 1e5))
+    q_m3_s = q_l_min * 1e-3 / 60.0
+    rho = float(g["ambient_pressure_Pa"]) / (
+        float(g["R_specific_J_kgK"]) * float(g["temperature_K"]))
+    return {"p_absolute_Pa": p_abs, "p_gauge_Pa": p_gauge,
+            "Q_free_air_L_min": q_l_min, "mdot_kg_s": rho*q_m3_s,
+            "rho_ambient_kg_m3": rho}
+
+def find_lip_x(positions, cfg, previous_lip_x=None):
+    g = cfg["geometry"]
+    mid = float(g["natural_radius_m"]) - float(g["lip_radius_m"])
+    band = float(cfg["contact"]["lip_radius_band_m"])
+    radius = np.linalg.norm(positions[:, 1:3], axis=1)
+    mask = np.abs(radius - mid) <= band
+    if previous_lip_x is not None:
+        mask &= positions[:, 0] >= previous_lip_x - 3*float(g["lip_radius_m"])
+    candidates = positions[mask, 0]
+    if len(candidates) < 3:
+        raise RuntimeError("Cannot identify current U-fold lip ring from particles")
+    return float(np.percentile(candidates, 95.0))
+
+def diameter_metrics(positions, cfg, lip_x):
+    g = cfg["geometry"]
+    mid = float(g["natural_radius_m"]) - float(g["lip_radius_m"])
+    x_cut = lip_x - 2*float(g["lip_radius_m"])
+    r = np.linalg.norm(positions[:, 1:3], axis=1)
+    outer, inner = (positions[:, 0] < x_cut) & (r > mid), (positions[:, 0] < x_cut) & (r < mid)
+    if np.count_nonzero(outer) < 3 or np.count_nonzero(inner) < 3:
+        return {"outer_OD_mm": None, "inner_tail_OD_mm": None, "inner_tail_axial_span_mm": None}
+    return {
+        "outer_OD_mm": 2*float(np.median(r[outer]))*1000,
+        "inner_tail_OD_mm": 2*float(np.median(r[inner]))*1000,
+        "inner_tail_axial_span_mm": (float(np.max(positions[inner, 0])) -
+                                     float(np.min(positions[inner, 0])))*1000,
+    }
+
+def make_rest_neighbor_pairs(rest_positions, particle_size_m):
+    from scipy.spatial import cKDTree
+    pairs = cKDTree(rest_positions).query_pairs(r=particle_size_m, output_type="ndarray")
+    return {(int(a), int(b)) for a, b in pairs}
+
+def contact_audit(rest_positions, current_positions, particle_size_m, rest_neighbor_pairs):
+    try:
+        from scipy.spatial import cKDTree
+    except Exception as exc:
+        return {"status": "UNAVAILABLE_SCIPY", "error": str(exc),
+                "unresolved_nonlocal_pairs": None, "minimum_nonlocal_distance_mm": None}
+    pairs = cKDTree(current_positions).query_pairs(
+        r=particle_size_m*(1-1e-3), output_type="ndarray")
+    unresolved, minimum = 0, float("inf")
+    for a, b in pairs:
+        if (int(a), int(b)) in rest_neighbor_pairs: continue
+        d = float(np.linalg.norm(current_positions[a] - current_positions[b]))
+        minimum = min(minimum, d)
+        unresolved += 1
+    return {"status": "PASS" if unresolved == 0 else "CONTACT_RESIDUAL",
+            "unresolved_nonlocal_pairs": unresolved,
+            "minimum_nonlocal_distance_mm": None if minimum == float("inf") else minimum*1000,
+            "native_genesis_particle_collision": "enabled_by_PBD_solver",
+            "triangle_level_CCD": "DEFERRED_NOT_IMPLEMENTED"}
+
+def selfcheck(cfg):
+    s1, mesh = build_initial_mesh(cfg)
+    particle = float(cfg["resolution"]["particle_size_mm"])/1000
+    spacing = 2*math.pi*float(cfg["geometry"]["natural_radius_m"])/int(cfg["geometry"]["n_theta"])
+    assert particle <= spacing + 1e-12
+    assert math.isclose(float(cfg["material"]["stretch_compliance"]), 1e-12, rel_tol=0, abs_tol=1e-24)
+    n_outer = max(3, int(int(cfg["geometry"]["n_path"])*0.45))
+    n_lip = max(8, int(int(cfg["geometry"]["n_path"])*0.10))
+    lip_x0 = float(np.max(mesh.path_s[n_outer:n_outer+n_lip]))
+    v0 = float(cfg["gas"]["V0_m3"])
+    rho = float(cfg["gas"]["ambient_pressure_Pa"])/(
+        float(cfg["gas"]["R_specific_J_kgK"])*float(cfg["gas"]["temperature_K"]))
+    initial = gas_state(cfg, rho*v0, v0)
+    assert abs(initial["p_gauge_Pa"]) < 1e-8
+    return {"mesh_vertices_before_remesh": int(len(mesh.vertices)),
+            "mesh_triangles_before_remesh": int(len(mesh.faces)),
+            "n_path": int(cfg["geometry"]["n_path"]),
+            "n_theta": int(cfg["geometry"]["n_theta"]),
+            "circumference_mesh_spacing_mm": spacing*1000,
+            "particle_size_mm": particle*1000,
+            "particle_size_le_mesh_spacing": True,
+            "stretch_compliance": float(cfg["material"]["stretch_compliance"]),
+            "stretch_compliance_classification": "resolution_proxy_not_C10_D1_recovery",
+            "lip_x0_m": lip_x0, "V0_m3": v0,
+            "initial_gauge_pressure_Pa": initial["p_gauge_Pa"],
+            "volume_control": "V0 + pi*R^2*(lip_x-lip_x0)",
+            "divergence_volume_role": "audit_only_never_pressure_feedback",
+            "tip_open_no_cap": True, "pass": True}
+
+def pressure_acceleration(current_positions, faces, pressure_pa, particle_mass_kg, s1):
+    """Current-face p*A*n; each triangle contribution is shared equally by 3 nodes."""
+    areas, normals, _ = s1.triangle_geometry(current_positions, faces)
+    tri_force = pressure_pa * areas[:, None] * normals
+    nodal = np.zeros_like(current_positions, dtype=np.float64)
+    for corner in range(3):
+        np.add.at(nodal, faces[:, corner], tri_force/3.0)
+    return nodal / particle_mass_kg
+
+def run_genesis(cfg, args):
+    try:
+        import genesis as gs
+        import quadrants as qd
+    except Exception as exc:
+        raise RuntimeError("Genesis 1.6 and Quadrants must be installed") from exc
+
+    s1, initial_mesh = build_initial_mesh(cfg)
+    particle_size = float(cfg["resolution"]["particle_size_mm"])/1000
+    dt = float(cfg["time"]["dt_s"])
+    duration = float(args.duration_s if args.duration_s is not None else cfg["time"]["duration_s"])
+    steps = int(round(duration/dt))
+    if abs(steps*dt-duration) > 1e-10:
+        raise ValueError("duration_s must be an integer multiple of dt_s")
+
+    out_dir = Path(args.report).parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    obj_path = out_dir/"r71_stage2_initial_u_fold.obj"
+    write_obj(obj_path, initial_mesh.vertices, initial_mesh.faces)
+
+    gs.init(backend=gs.gpu if args.gpu else gs.cpu, logging_level="warning")
+    sim_options = gs.options.SimOptions(dt=dt, substeps=1, gravity=(0.0, 0.0, 0.0))
+    pbd_options = gs.options.PBDOptions(
+        dt=dt, particle_size=particle_size,
+        max_stretch_solver_iterations=int(cfg["solver"]["max_stretch_solver_iterations"]),
+        max_bending_solver_iterations=int(cfg["solver"]["max_bending_solver_iterations"]),
+        hash_grid_cell_size=float(cfg["solver"]["hash_grid_cell_size_m"]),
+        lower_bound=tuple(cfg["solver"]["lower_bound_m"]),
+        upper_bound=tuple(cfg["solver"]["upper_bound_m"]))
+    scene = gs.Scene(sim_options=sim_options, pbd_options=pbd_options, show_viewer=False)
+
+    # PBD entity remesh count is known only after build; use a checked fixed-capacity
+    # Quadrants field for the per-particle acceleration supplied by Custom.
+    capacity = int(cfg["solver"]["particle_field_capacity"])
+    accel_field = qd.Vector.field(3, dtype=gs.qd_float, shape=(capacity,))
+    accel_field.from_numpy(np.zeros((capacity, 3), dtype=gs.np_float))
+
+    @qd.func
+    def pressure_accel(pos, vel, t, i):
+        return accel_field[i]
+
+    scene.add_force_field(gs.force_fields.Custom(pressure_accel))
+    cloth = scene.add_entity(
+        material=gs.materials.PBD.Cloth(
+            rho=float(cfg["material"]["rho_area_kg_m2"]),
+            stretch_compliance=float(cfg["material"]["stretch_compliance"]),
+            bending_compliance=float(cfg["material"]["bending_compliance"]),
+            static_friction=float(cfg["friction"]["mu_self"]),
+            kinetic_friction=float(cfg["friction"]["mu_self"]),
+            air_resistance=float(cfg["material"]["air_resistance"])),
+        morph=gs.morphs.Mesh(file=str(obj_path), pos=(0.0, 0.0, 0.0)),
+        surface=gs.surfaces.Default(color=(0.2, 0.65, 0.9, 1.0), vis_mode="visual"))
+    scene.build(n_envs=0)
+
+    rest = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
+    faces = np.asarray(cloth.mesh.faces, dtype=np.int64)
+    if len(rest) != len(cloth.mesh.vertices):
+        raise RuntimeError("PBD particle count does not match remeshed surface vertices")
+    if len(rest) > capacity:
+        raise RuntimeError(f"Remeshed particle count {len(rest)} exceeds capacity {capacity}")
+    if int(getattr(cloth, "_particle_start", 0)) != 0:
+        raise RuntimeError("Stage 2 expects the vine cloth to be the first and only PBD entity")
+
+    root_tol = float(cfg["boundary"]["root_ring_tolerance_m"])
+    root_idx = np.where(rest[:, 0] <= float(np.min(rest[:, 0]))+root_tol)[0]
+    if len(root_idx) < 3: raise RuntimeError("Could not identify outer root ring")
+    cloth.fix_particles(root_idx)
+
+    pressure_faces, _, initial_div = close_for_audit(rest, faces, s1)
+    rest_area, _, _ = s1.triangle_geometry(rest, pressure_faces)
+    particle_mass = float(np.sum(rest_area))*float(cfg["material"]["rho_area_kg_m2"])/len(rest)
+    if particle_mass <= 0 or not math.isfinite(particle_mass):
+        raise RuntimeError("Invalid particle mass inferred from remeshed area")
+
+    lip_x0 = find_lip_x(rest, cfg)
+    lip_x, previous_lip = lip_x0, lip_x0
+    v0 = float(cfg["gas"]["V0_m3"])
+    volume = axial_control_volume(cfg, lip_x, lip_x0)
+    rho_ambient = float(cfg["gas"]["ambient_pressure_Pa"])/(
+        float(cfg["gas"]["R_specific_J_kgK"])*float(cfg["gas"]["temperature_K"]))
+    mass = rho_ambient*v0
+    gas = gas_state(cfg, mass, volume)
+    pressure_pa = gas["p_gauge_Pa"]
+    rest_neighbors = make_rest_neighbor_pairs(rest, particle_size)
+
+    csv_path = Path(args.csv)
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    columns = ["step","time_s","lip_x_m","lip_increment_m","V_axial_control_m3",
+               "V_divergence_audit_m3","p_gauge_Pa","p_absolute_Pa","Q_free_air_L_min",
+               "mdot_kg_s","outer_OD_mm","inner_tail_OD_mm","inner_tail_axial_span_mm",
+               "unresolved_nonlocal_pairs","minimum_nonlocal_distance_mm","contact_audit_status"]
+    audit_stride = int(cfg["contact"]["audit_stride_steps"])
+    negative_lip_steps, pressure_limit_exceeded = 0, False
+    last_contact, last_div, last_metrics = {"status":"NOT_RUN"}, initial_div, diameter_metrics(rest,cfg,lip_x)
+    start_time = time.perf_counter()
+    with csv_path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        writer.writerow({"step":0,"time_s":0.0,"lip_x_m":lip_x,"lip_increment_m":0.0,
+                         "V_axial_control_m3":volume,"V_divergence_audit_m3":last_div,
+                         "p_gauge_Pa":pressure_pa,"p_absolute_Pa":gas["p_absolute_Pa"],
+                         "Q_free_air_L_min":gas["Q_free_air_L_min"],"mdot_kg_s":gas["mdot_kg_s"],
+                         **last_metrics,"unresolved_nonlocal_pairs":0,
+                         "minimum_nonlocal_distance_mm":"","contact_audit_status":"INITIAL"})
+        for step in range(1, steps+1):
+            current = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
+            accel = pressure_acceleration(current, pressure_faces, pressure_pa, particle_mass, s1)
+            buf = np.zeros((capacity,3), dtype=gs.np_float)
+            buf[:len(accel)] = accel.astype(gs.np_float, copy=False)
+            accel_field.from_numpy(buf)
+            scene.step()
+
+            current = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
+            lip_x = find_lip_x(current, cfg, previous_lip)
+            increment = lip_x-previous_lip
+            if increment < -float(cfg["contact"]["lip_monotonic_tolerance_m"]):
+                negative_lip_steps += 1
+            volume = axial_control_volume(cfg, lip_x, lip_x0)
+
+            # Explicit gas update; no pressure or lip trajectory is imposed.
+            mass += gas["mdot_kg_s"]*dt
+            gas = gas_state(cfg, mass, volume)
+            pressure_pa = gas["p_gauge_Pa"]
+            if pressure_pa > float(cfg["gas"]["frozen_working_pressure_Pa"]):
+                pressure_limit_exceeded = True
+
+            contact_label = ""
+            if step % audit_stride == 0 or step == steps:
+                last_contact = contact_audit(rest,current,particle_size,rest_neighbors)
+                contact_label = last_contact["status"]
+                try:
+                    _, _, last_div = close_for_audit(current,faces,s1)
+                except Exception:
+                    last_div = float("nan")
+                    contact_label = contact_label + ";DIVERGENCE_AUDIT_INVALID"
+                last_metrics = diameter_metrics(current,cfg,lip_x)
+            writer.writerow({"step":step,"time_s":step*dt,"lip_x_m":lip_x,
+                "lip_increment_m":increment,"V_axial_control_m3":volume,
+                "V_divergence_audit_m3":last_div if step%audit_stride==0 or step==steps else "",
+                "p_gauge_Pa":pressure_pa,"p_absolute_Pa":gas["p_absolute_Pa"],
+                "Q_free_air_L_min":gas["Q_free_air_L_min"],"mdot_kg_s":gas["mdot_kg_s"],
+                **last_metrics,"unresolved_nonlocal_pairs":last_contact.get("unresolved_nonlocal_pairs",""),
+                "minimum_nonlocal_distance_mm":last_contact.get("minimum_nonlocal_distance_mm",""),
+                "contact_audit_status":contact_label})
+            previous_lip = lip_x
+            if step%1000==0:
+                elapsed = time.perf_counter()-start_time
+                print(f"step={step}/{steps} t={step*dt:.4f}s lip={lip_x:.6f}m "
+                      f"p={pressure_pa/1000:.3f}kPa unresolved={last_contact.get('unresolved_nonlocal_pairs')} "
+                      f"elapsed={elapsed:.1f}s", flush=True)
+            if (step%audit_stride==0 and
+                last_contact.get("unresolved_nonlocal_pairs",0) not in (0,None) and
+                bool(cfg["contact"]["stop_on_unresolved_particle_contact"])):
+                break
+
+    elapsed = time.perf_counter()-start_time
+    final = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
+    final_lip = find_lip_x(final,cfg,previous_lip)
+    final_volume = axial_control_volume(cfg,final_lip,lip_x0)
+    try: _, _, final_div = close_for_audit(final,faces,s1)
+    except Exception: final_div = float("nan")
+    final_metrics = diameter_metrics(final,cfg,final_lip)
+    result = {
+      "stage":"R71_STAGE2_CONTACT",
+      "status":"GENESIS_RUN_COMPLETED_PENDING_ENGINEERING_REVIEW",
+      "genesis_version":getattr(gs,"__version__","unknown"),
+      "not_claimable":list(cfg["claims"]["not_claimable"]),
+      "resolution_proxy":{"particle_size_mm":particle_size*1000,
+        "circumference_mesh_spacing_mm":2*math.pi*float(cfg["geometry"]["natural_radius_m"])/int(cfg["geometry"]["n_theta"])*1000,
+        "expected_particle_count_from_local_benchmark":int(cfg["resolution"]["expected_particle_count"]),
+        "actual_particle_count":int(len(rest)),"classification":"resolution_proxy"},
+      "leakage_modeled":False,
+      "gas_csv_status":"PENDING_LOCAL: generated audit CSV still requires user inspection",
+      "time":{"dt_s":dt,"duration_requested_s":duration,"steps_requested":steps,
+        "steps_completed":min(steps,step),"elapsed_wall_s":elapsed},
+      "material":{"stretch_compliance":float(cfg["material"]["stretch_compliance"]),
+        "classification":"resolution_proxy_calibration_not_C10_D1_recovery",
+        "rho_area_kg_m2":float(cfg["material"]["rho_area_kg_m2"])},
+      "geometry":{"open_tip_no_cap":True,"continuous_single_surface":True,
+        "root_virtual_annulus":"volume_audit_only_no_pressure_force",
+        "lip_x0_m":lip_x0,"lip_x_final_m":final_lip,
+        "lip_growth_mm":(final_lip-lip_x0)*1000,
+        "negative_lip_increment_steps":negative_lip_steps,**final_metrics},
+      "gas":{"control_volume":"V0 + pi*R^2*(lip_x-lip_x0)",
+        "divergence_volume_role":"audit_only_never_pressure_feedback",
+        "V0_m3":v0,"V_axial_final_m3":final_volume,
+        "V_divergence_final_audit_m3":final_div,
+        "p_gauge_final_Pa":gas["p_gauge_Pa"],"p_absolute_final_Pa":gas["p_absolute_Pa"],
+        "Q_free_air_final_L_min":gas["Q_free_air_L_min"],
+        "pressure_exceeded_frozen_13_79kPa":pressure_limit_exceeded,
+        "pump_curve":"Q=max(0,16.5-11.25*p_bar_gauge) L/min",
+        "mass_update":"dm=rho_ambient*Q_free_air*dt","state_equation":"p_abs=m*R*T/V_axial"},
+      "contact":{"genesis_native_particle_self_collision":"enabled",
+        "contact_audit":last_contact,"triangle_level_CCD":"DEFERRED_NOT_IMPLEMENTED",
+        "unresolved_particle_contact_stops_run":bool(cfg["contact"]["stop_on_unresolved_particle_contact"])},
+      "files":{"gas_contact_csv":str(csv_path),"initial_mesh_obj":str(obj_path)},
+      "runtime_acceptance":"PENDING_LOCAL_REVIEW: inspect CSV, contact audit, lip monotonicity, OD, tail recruitment and pressure"}
+    Path(args.report).parent.mkdir(parents=True,exist_ok=True)
+    Path(args.report).write_text(json.dumps(result,indent=2,ensure_ascii=False,allow_nan=True),encoding="utf-8")
+    print(json.dumps(result,indent=2,ensure_ascii=False,allow_nan=True))
+    return result
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--config",type=Path,default=CONFIG_PATH)
+    ap.add_argument("--selfcheck",action="store_true")
+    ap.add_argument("--duration-s",type=float,default=None)
+    ap.add_argument("--gpu",action="store_true")
+    ap.add_argument("--report",type=Path,default=DEFAULT_REPORT)
+    ap.add_argument("--csv",type=Path,default=DEFAULT_CSV)
+    args = ap.parse_args()
+    cfg = load_config(args.config)
+    if args.selfcheck:
+        print(json.dumps(selfcheck(cfg),indent=2,ensure_ascii=False))
+        return 0
+    run_genesis(cfg,args)
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
