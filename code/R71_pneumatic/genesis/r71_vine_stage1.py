@@ -86,8 +86,21 @@ def build_u_fold_surface(cfg: dict) -> SurfaceMesh:
     # shows 97% of vertices at the same radius -> equidistant U-fold. The old
     # R-2*rlip left a 6 mm radial mismatch -> unbalanced outward pressure -> balloon.
     r_tail = R - gap
-    r_lip = (R + r_tail) / 2.0 + (R - r_tail) / 2.0 * np.sin(phi)
-    x_lip = L + rlip * np.cos(phi)
+    # FIX (2026-12-18 root cause): the original lip used radial amplitude
+    # (R-r_tail)/2 = gap/2 (=0.06 mm) but axial amplitude rlip (=3 mm), making
+    # a 50:1 flat ellipse whose distal tip curvature radius b^2/a = 1.2 um --
+    # 1/100 of film thickness and 1/625 of a lip cell. Material cannot turn
+    # around such a mathematical cusp, so the membrane only stretches.
+    # lip_true_semicircle makes it a real semicircle of radius gap/2 in both
+    # directions, giving tip curvature = gap/2 (mesh-resolvable if gap>=4 cells).
+    # Default OFF keeps every prior run bit-identical.
+    if bool(g.get("lip_true_semicircle", False)):
+        lip_R = gap / 2.0
+        r_lip = (R + r_tail) / 2.0 + lip_R * np.sin(phi)
+        x_lip = L + lip_R * np.cos(phi)
+    else:
+        r_lip = (R + r_tail) / 2.0 + (R - r_tail) / 2.0 * np.sin(phi)
+        x_lip = L + rlip * np.cos(phi)
     x_inner = np.linspace(L, L - tail, n_inner)
     r_inner = np.full_like(x_inner, r_tail)
     x = np.concatenate((x_outer, x_lip, x_inner))
