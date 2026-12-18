@@ -241,9 +241,21 @@ def identify_material_region_tags(rest_positions, initial_mesh, cfg, faces):
     path_index = np.minimum(np.asarray(nearest, dtype=np.int64) // n_theta, n_path - 1)
     particle_tags = np.where(path_index < n_outer, 0,
                      np.where(path_index < n_outer + n_lip, 1, 2)).astype(np.int8)
+    # The Stage-1 surface already carries authoritative strip tags. Rebuild
+    # the lookup by canonical vertex triples because Genesis may reorder faces;
+    # majority-voting particle tags incorrectly steals boundary lip triangles.
+    source_faces = np.asarray(initial_mesh.faces, dtype=np.int64)
+    source_tags = np.asarray(initial_mesh.face_tags, dtype=np.int8)
+    if len(source_faces) != len(source_tags):
+        raise RuntimeError("Frozen Stage-1 face-tag array does not match its topology")
+    face_tag_lookup = {tuple(sorted(map(int, tri))): int(tag)
+                       for tri, tag in zip(source_faces, source_tags)}
     face_tags = np.empty(len(faces), dtype=np.int8)
     for i, face in enumerate(np.asarray(faces, dtype=np.int64)):
-        face_tags[i] = int(np.argmax(np.bincount(particle_tags[face], minlength=3)))
+        key = tuple(sorted(map(int, face)))
+        if key not in face_tag_lookup:
+            raise RuntimeError(f"Genesis face {i} is absent from frozen Stage-1 face-tag topology")
+        face_tags[i] = face_tag_lookup[key]
     if set(np.unique(face_tags).tolist()) != {0, 1, 2}:
         raise RuntimeError(f"Material face tagging incomplete: {np.unique(face_tags).tolist()}")
     outer_indices = np.flatnonzero(particle_tags == 0)
