@@ -87,17 +87,27 @@ def close_for_audit(vertices, faces, s1):
     if len(loops) != 2:
         raise ValueError(f"Expected two open boundary loops; found {len(loops)}")
     loops = sorted(loops, key=lambda q: float(np.mean(vertices[q, 0])))
-    if len(loops[0]) != len(loops[1]):
-        raise ValueError("Boundary loops have unequal counts; divergence audit unavailable")
     def angular_order(loop):
         p = vertices[np.asarray(loop, dtype=np.int64)]
-        return np.asarray(loop, dtype=np.int64)[np.argsort(np.arctan2(p[:, 2], p[:, 1]))]
-    a, b = angular_order(loops[0]), angular_order(loops[1])
-    annulus, n = [], len(a)
-    for j in range(n):
-        k = (j + 1) % n
-        annulus.extend(((int(a[j]), int(a[k]), int(b[k])),
-                        (int(a[j]), int(b[k]), int(b[j]))))
+        angles = np.arctan2(p[:, 2], p[:, 1])
+        order = np.argsort(angles)
+        return np.asarray(loop, dtype=np.int64)[order], np.sort(angles)
+    a, aa = angular_order(loops[0])
+    b, ab = angular_order(loops[1])
+    # Zipper triangulation supports unequal boundary-loop counts after remeshing.
+    # Both loops are angle-sorted around the axial x direction.
+    annulus = []
+    ia = ib = 0
+    na, nb = len(a), len(b)
+    for _ in range(na + nb):
+        next_a = aa[(ia + 1) % na] + (2.0*math.pi if ia + 1 == na else 0.0)
+        next_b = ab[(ib + 1) % nb] + (2.0*math.pi if ib + 1 == nb else 0.0)
+        if ia < na and (ib >= nb or next_a <= next_b):
+            annulus.append((int(a[ia % na]), int(a[(ia + 1) % na]), int(b[ib % nb])))
+            ia += 1
+        else:
+            annulus.append((int(a[ia % na]), int(b[(ib + 1) % nb]), int(b[ib % nb])))
+            ib += 1
     closed = np.vstack((faces, np.asarray(annulus, dtype=np.int64)))
     signed = s1.divergence_volume(vertices, closed)
     if abs(signed) < 1e-12: raise ValueError("Virtual-closure volume is degenerate")
