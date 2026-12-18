@@ -14,9 +14,9 @@ faithful reproduction of DiffVineSimPy, and not evidence of physical eversion.
 The runtime loads the Stage-3 frozen file
 `r71_vine_stage3_fem_config.json`, including:
 - R=0.02425 m;
-- r_inner=R-2*r_lip=0.01825 m, with frozen r_lip=0.003 m;
+- r_inner=R-2*r_lip=0.01825 m, using the Stage-3 configured r_lip=0.003 m (a geometry sensitivity, not a measured/final fold radius);
 - V0=0.0015 m^3;
-- p_onset=13.79 kPa gauge;
+- p_start=13.79 kPa gauge (the Stage-3 frozen working-pressure acceptance target; a start-pressure proxy, not a measured eversion onset);
 - T=293.15 K, p_atm=101325 Pa, R_air=287.05 J/(kg K);
 - Q_free=max(0,16.5-11.25*p_bar,gauge) L/min.
 
@@ -25,7 +25,7 @@ The two area quantities retain separate physical roles:
 - A_gas=dV_eff/dL: derivative of the Stage-3 pressure-work control volume.
 
 For the current Stage-3 annular closure they have the same numerical value,
-pi(R^2-r_inner^2) approximately 8.011e-4 m^2, but are not interchangeable
+pi(R^2-r_inner^2) approximately 8.011e-4 m^2 (conditional on the configured 3 mm lip-radius sensitivity), but are not interchangeable
 definitions. The full-bore area is not used for the gas growth volume. The
 Stage-3 source defines V_eff=V0+A_gas*L_growth.
 
@@ -38,8 +38,11 @@ _pressure_after_fixed_volume_fill:
 
 dp_g/dt = (p_atm/V0) * Q_free(p_g)
 
-Growth starts when p_g=p_onset=13.79 kPa, a frozen Stage-3 acceptance
-threshold rather than a newly fitted material parameter.
+Growth starts when p_g reaches 13.79 kPa. This number comes from Stage-3
+frozen_working_pressure_Pa, i.e. the existing working-pressure acceptance
+target. It is used as a provisional start-pressure clamp because no measured
+everson-onset pressure has been supplied. It is not a measured material or
+fold property and remains not_claimable pending pressure-onset measurement.
 
 After onset:
 
@@ -61,8 +64,9 @@ that entered during the filling portion of that step.
 
 This closure assumes the pump curve is truly free-air flow referenced to ambient
 conditions, the gas is well mixed/isothermal, the effective annular volume is
-the Stage-3 control volume, and leakage/line losses are negligible. Those
-assumptions remain unvalidated; leakage_modeled=false.
+the Stage-3 control volume, and leakage/line losses are negligible. The 3 mm fold radius and 13.79 kPa start
+threshold are inherited model proxies, not independently measured physical
+values. Those assumptions remain unvalidated; leakage_modeled=false.
 
 ## QP, contact and friction
 
