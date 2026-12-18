@@ -401,7 +401,8 @@ def run_genesis(cfg, args):
     def pressure_accel(pos, vel, t, i):
         return accel_field[i]
 
-    scene.add_force_field(gs.force_fields.Custom(pressure_accel))
+    pressure_field = gs.force_fields.Custom(pressure_accel)
+    scene.add_force_field(pressure_field)
     cloth = scene.add_entity(
         material=gs.materials.PBD.Cloth(
             rho=float(cfg["material"]["rho_area_kg_m2"]),
@@ -413,6 +414,11 @@ def run_genesis(cfg, args):
         morph=gs.morphs.Mesh(file=str(obj_path), pos=(0.0, 0.0, 0.0)),
         surface=gs.surfaces.Default(color=(0.2, 0.65, 0.9, 1.0), vis_mode="visual"))
     scene.build()
+    # Genesis Custom force fields are inactive by default; explicitly activate
+    # the pressure field or the reported gas pressure would not load the cloth.
+    pressure_field.activate()
+    if not bool(pressure_field.active):
+        raise RuntimeError("Genesis pressure Custom force field failed to activate")
 
     rest = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
     mesh_vertices = getattr(cloth.mesh, "verts", None)
