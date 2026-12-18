@@ -449,7 +449,7 @@ def run_ipc_force_probe(cfg):
         restore = install_ipc_surface_force_hook(uipc,state,cfg,hook,pin_root=False)
         try:
             sim = gs.options.SimOptions(dt=1e-4,substeps=1,gravity=(0.0,0.0,0.0))
-            fem = gs.options.FEMOptions(dt=1e-4,damping=0.0)
+            fem = gs.options.FEMOptions(dt=1e-4,damping=0.0,use_implicit_solver=True)
             scene = gs.Scene(sim_options=sim,fem_options=fem,
                              coupler_options=gs.options.IPCCouplerOptions(),show_viewer=False)
             cloth = scene.add_entity(
@@ -510,7 +510,7 @@ def run_genesis(cfg, args):
 
     gs.init(backend=gs.gpu,logging_level="warning")
     sim_options = gs.options.SimOptions(dt=dt,substeps=substeps,gravity=(0.0,0.0,0.0))
-    fem_options = gs.options.FEMOptions(dt=solver_dt,damping=float(cfg["fem"]["damping"]))
+    fem_options = gs.options.FEMOptions(dt=solver_dt,damping=float(cfg["fem"]["damping"]),use_implicit_solver=True)
     coupler_options = gs.options.IPCCouplerOptions()
     scene = gs.Scene(sim_options=sim_options,fem_options=fem_options,
                      coupler_options=coupler_options,show_viewer=False)
