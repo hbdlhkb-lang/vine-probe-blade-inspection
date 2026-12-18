@@ -12,7 +12,7 @@ Scope: repository-side static checks and tests that do not require the user's Wi
 
 | Check | Status | Evidence / command |
 |---|---|---|
-| Python syntax compile (`py_compile`) | PENDING_LOCAL | Run `python -m py_compile code/R71_pneumatic/genesis/r71_vine_stage1.py` on Windows; no local repository runtime is available in this session. |
+| Python syntax compile (`py_compile`) | STATIC_PASS (GitHub Actions) | Both Stage 1 and four moved legacy scripts compiled successfully in the CI compile step on 2026-12-18. |
 | Frozen geometry numbers preserved | STATIC_PASS | Config retains OD 50 mm, natural diameter 48.5 mm, R 24.25 mm, film 0.12 mm. Conflict explicitly recorded. |
 | Tip topology | STATIC_PASS (source-level) | Single continuous full-circumference surface; U-fold lip face tag; no cap. Mesh closure/contact still PENDING_LOCAL. |
 | Pressure face tags | STATIC_PASS (source-level) | Tags 0/1/2: outer wall, U-fold lip, inner tail. Root fixed ring is not a pressure-face tag. |

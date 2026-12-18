@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install NumPy for geometry tests
+      - name: Install NumPy for Stage 1 numerical self-checks
         run: python -m pip install numpy
       - name: Compile Stage 1 and legacy scripts
         run: |
