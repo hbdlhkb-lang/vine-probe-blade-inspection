@@ -1160,7 +1160,8 @@ def run_genesis(cfg, args):
     lip_growth_resolution_gate = outer_advance >= float(cfg["resolution"]["particle_size_mm"])
     initial_tail_od_mm = float(diameter_metrics(rest,cfg,lip_x0,outer_indices,tail_indices)["inner_tail_OD_mm"])
     tail_od_retention = float(final_metrics["inner_tail_OD_mm"]) / max(initial_tail_od_mm, 1e-12)
-    tail_collapse_warning = tail_od_retention < 0.80
+    tail_od_retention_gate = tail_od_retention >= 0.80
+    tail_collapse_warning = not tail_od_retention_gate
     tail_gate = tail_max<=initial_tail_span_mm+float(cfg["acceptance"]["tail_span_growth_tolerance_mm"])
     recruit_gate = recruitment_mismatch<=max(
         float(cfg["acceptance"]["recruitment_absolute_tolerance_mm"]),
@@ -1189,6 +1190,9 @@ def run_genesis(cfg, args):
         "lip_growth_above_one_mesh_spacing":{"pass":bool(lip_growth_resolution_gate),"growth_mm":outer_advance,
             "minimum_mm":float(cfg["resolution"]["particle_size_mm"]),
             "interpretation":"minimum resolvable progress only; not a 1 m performance validation"},
+        "inner_tail_OD_retention":{"pass":bool(tail_od_retention_gate),"initial_OD_mm":initial_tail_od_mm,
+            "final_OD_mm":float(final_metrics["inner_tail_OD_mm"]),"retention_ratio":tail_od_retention,
+            "minimum_ratio":0.80,"classification":"conservative diagnostic gate; not a material specification"},
         "inner_tail_span_not_increasing":{"pass":bool(tail_gate),"initial_span_mm":initial_tail_span_mm,
             "max_span_mm":tail_max,"allowed_growth_mm":float(cfg["acceptance"]["tail_span_growth_tolerance_mm"])},
         "material_recruitment_balance":{"pass":bool(recruit_gate),"outer_advance_mm":outer_advance,
@@ -1213,7 +1217,7 @@ def run_genesis(cfg, args):
             "units":"N per vertex","virtual_root_pressure_force_N":0.0,
             "force_mapping_pass":bool(force_mapping_gate),"force_mapping_max_error_m":hook_state.get("last_force_mapping_max_error_m")},
     }
-    all_gates = [od_gate,lip_gate,lip_growth_resolution_gate,tail_gate,recruit_gate,pressure_gate,contact_gate,material_model_gate,force_gate,mapping_gate]
+    all_gates = [od_gate,lip_gate,lip_growth_resolution_gate,tail_od_retention_gate,tail_gate,recruit_gate,pressure_gate,contact_gate,material_model_gate,force_gate,mapping_gate]
     physical_classification = ("FAIL_NO_RESOLVABLE_EVERSION" if not lip_growth_resolution_gate or not lip_gate or tail_collapse_warning
         else "PENDING_BENCH_VALIDATION_NOT_A_PHYSICAL_PASS")
     result = {
