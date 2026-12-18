@@ -334,6 +334,7 @@ def selfcheck(cfg):
         float(cfg["gas"]["R_specific_J_kgK"])*float(cfg["gas"]["temperature_K"]))
     initial = gas_state(cfg, rho_air*v0, v0)
     assert abs(initial["p_gauge_Pa"]) < 1e-8
+    force_probe = run_ipc_force_probe(cfg)
     return {
         "mesh_vertices_before_remesh": int(len(mesh.vertices)),
         "mesh_triangles_before_remesh": int(len(mesh.faces)),
@@ -351,8 +352,8 @@ def selfcheck(cfg):
         "virtual_root_pressure_force_N": 0.0,
         "divergence_volume_role": "audit_only_never_pressure_feedback",
         "tip_open_no_cap": True,
-        "runtime_force_probe": run_ipc_force_probe(cfg),
-        "pass": True,
+        "runtime_force_probe": force_probe,
+        "pass": force_probe.get("status") == "PASS",
     }
 
 def pressure_acceleration(current_positions, faces, pressure_pa, particle_mass_kg, s1):
