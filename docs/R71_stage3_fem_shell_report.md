@@ -137,3 +137,72 @@ not a count of native IPC contact constraints and not triangle-level CCD; a
 zero result is therefore necessary but not sufficient for visual contact
 acceptance. Do not interpret the former 2.5 mm audit threshold as the IPC
 barrier distance.
+
+
+## R72 — pressure-work consistency, gas-side face audit, and physical ablations
+
+### Failure interpretation from the 1.5 s local evidence
+
+The run is **numerically stable but physically FAIL**. Reaching 25.31 kPa does not demonstrate eversion. The reported 0.494 mm lip advance, 4277 negative lip increments, almost unchanged inner-tail axial span, and collapse of inner-tail OD are retained as failure evidence.
+
+A key inconsistency was found between the pressure-loaded surface and the gas control-volume derivative:
+
+- The continuous U-fold model applies pressure to the outer wall, fold lip, and inner tail. The outer wall receives outward radial traction; the inner tail receives inward radial traction; the lip receives forward axial traction.
+- With r_inner_tail = R - 2*lip_radius, the axial pressure virtual-work area is the annulus pi*(R^2-r_inner_tail^2), not the full disk pi*R^2.
+- For R=24.25 mm and r_inner_tail=18.25 mm, the annular area is approximately 8.011e-4 m^2; the full disk is 1.847e-3 m^2.
+- At 25.31 kPa, these imply approximately 20.28 N and 46.76 N, respectively. The user-reported 21.54 N lip axial force is consistent with the annular pressure area, not the full disk.
+- The gas volume increment is therefore now dV = A_annulus * lip_increment. Frozen OD, ID/natural radius, film thickness, material, pump curve, V0, and 20.7 s duration are not altered. Only the derived pressure-volume cross-section is made consistent with the actual pressurized annular surface.
+
+This is an energy-consistency correction, not a parameter fit. The new pressure history must be rerun; the old 25.31 kPa trace is not carried forward as a validated result.
+
+### SOFA reference comparison
+
+Reference source: RViMLab/2022-RAL-SOFA-soft-growing-robots, SofaMAMMOBOT/python3/src/SofaMAMMOBOT/nodes/sheath.py, and SofaMAMMOBOT/examples/SheathAlone.py.
+
+The reference creates a triangular sheath surface and attaches SurfacePressureForceField to that surface without selecting a separate lip-only patch. It uses a negative scalar pressure (-7e4 Pa) with its mesh winding. SOFA documentation states that the force is applied in the direction of each surfel normal. Therefore the sign in the reference cannot be copied without matching its mesh orientation.
+
+The Stage-3 implementation keeps pressure on the full physical membrane surface (outer + fold lip + inner tail), excludes only the virtual root closure, and checks the expected directions. It now transfers the frozen Stage-1 face tags by canonical triangle vertex IDs instead of majority-voting nearby particle tags; this prevents boundary lip triangles from being silently reclassified as outer-wall faces.
+
+The inner-tail inward radial traction is retained: for the annular gas region between the two folded layers, it is the opposite-facing boundary traction to the outer-wall outward traction. A future change to outward pressure on the inner tail would represent a different gas-side topology, not a harmless sign tweak.
+
+### Per-step work and elastic-energy audit
+
+The CSV now includes:
+
+- dV_m3 and gas_pressure_work_J = p_applied * dV;
+- gas_pressure_work_full_bore_counterfactual_J, retained only to expose the former area mismatch;
+- lip_axial_force_work_J, lip_pressure_vector_work_J, outer/inner-tail pressure work, total pressure-surface work, and their balance residual;
+- per-step Green-strain membrane stretching-energy estimate and dihedral-hinge bending-energy estimate.
+
+The stretch and bending values are explicitly audit proxies, not the native libuipc shell potential. They are suitable for locating whether deformation energy rises sharply, but must not be described as exact Genesis solver energy or material calibration.
+
+The report contains step-0/step-1 rows, cumulative gas work and surface work, and the final energy estimates. The CSV remains the authoritative per-step trace.
+
+### Physical ablation controls
+
+All ablations continue to run the real Genesis FEM + IPC solver; none prescribes vertex positions or a lip trajectory.
+
+- Contact disabled: --diagnostic-disable-contact
+- Contact friction disabled, contact retained: --diagnostic-disable-contact-friction
+- Zero material friction: --diagnostic-friction-mu 0
+- One-tenth bending stiffness: --diagnostic-bending-scale 0.1
+
+These flags are diagnostic overrides only. The baseline configuration remains the frozen one. An ablation run is not eligible for physical acceptance unless it uses the baseline parameters and passes all independent geometry/contact/eversion gates.
+
+### Mapping report-generation hardening
+
+mapping_gate and force_mapping_gate are initialized before the runtime loop, so a completed CSV cannot be followed by an UnboundLocalError while building the acceptance report. Identity-first and Hungarian fallback calls/vertex counts are reported separately for both material mapping and live IPC force-buffer mapping. The existing maximum-drift gate is unchanged.
+
+### Local verification still required
+
+This repository environment does not have the user's Windows Genesis 1.6 CUDA/libuipc runtime or access to D:/Genesis. Static syntax checks can run in CI, but they do not substitute for the requested local GPU validation.
+
+Run baseline first:
+
+```powershell
+python -m py_compile code/R71_pneumatic/genesis/r71_vine_stage3_fem.py
+python code/R71_pneumatic/genesis/r71_vine_stage3_fem.py --selfcheck
+python code/R71_pneumatic/genesis/r71_vine_stage3_fem.py --duration-s 1.5 --report "D:/Genesis/r72_baseline/run_1p5.json" --csv "D:/Genesis/r72_baseline/run_1p5.csv"
+```
+
+Then run each ablation into a separate output directory, changing only the named flag. Compare lip growth, lip negative-step fraction, inner-tail OD/span, pressure history, contact residuals, work balance, and stretch/bending estimates. Do not use a no-contact result as a physical success claim.
