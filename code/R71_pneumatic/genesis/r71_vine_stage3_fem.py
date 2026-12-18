@@ -818,6 +818,7 @@ def run_genesis(cfg, args):
             if coupler is not None: break
     shell_type = type(getattr(coupler,"_ipc_strain_limiting_shell",None)).__name__ if coupler is not None else "UNKNOWN"
     material_model_gate = ("StrainLimitingBaraffWitkinShell" in shell_type)
+    mapping_gate = hook_state.get("last_material_mapping_max_error_m",float("inf")) <= max(0.75*particle_size,1e-6)
     acceptance = {
         "outer_OD_band_no_ballooning":{"pass":bool(od_gate),"min_OD_mm":od_min,"max_OD_mm":od_max,
             "band_mm":[float(cfg["acceptance"]["outer_OD_min_mm"]),float(cfg["acceptance"]["outer_OD_max_mm"])]},
@@ -844,7 +845,6 @@ def run_genesis(cfg, args):
             "mechanism":"libuipc FiniteElementExternalForce + per-vertex IPC Animator",
             "units":"N per vertex","virtual_root_pressure_force_N":0.0},
     }
-    mapping_gate = hook_state.get("last_material_mapping_max_error_m",float("inf")) <= max(0.75*particle_size,1e-6)
     all_gates = [od_gate,lip_gate,tail_gate,recruit_gate,pressure_gate,contact_gate,material_model_gate,force_gate,mapping_gate]
     result = {
         "stage":"R71_STAGE3_FEM_SHELL",
