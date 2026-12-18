@@ -469,10 +469,20 @@ def run_ipc_force_probe(cfg):
         scene.step()
         after = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
         dz = float(np.mean(after[:,2]-before[:,2]))
-        if not hook["animator_registered"] or hook.get("animator_calls",0) < 1 or dz <= 1e-10:
+        coupler = None
+        for holder in (getattr(scene,"_sim",None),getattr(scene,"sim",None)):
+            if holder is not None:
+                coupler = getattr(holder,"coupler",None) or getattr(holder,"_coupler",None)
+                if coupler is not None: break
+        shell_type = type(getattr(coupler,"_ipc_nks",None)).__name__ if coupler is not None else "UNKNOWN"
+        force_ok = bool(hook["animator_registered"] and hook.get("animator_calls",0)>=1 and dz>1e-10)
+        shell_ok = "NeoHookean" in shell_type
+        if not force_ok or not shell_ok:
             return {"status":"FAIL","animator_registered":hook["animator_registered"],
-                    "mean_delta_z_m":dz,"hook":hook}
+                    "mean_delta_z_m":dz,"runtime_shell_constitution":shell_type,
+                    "force_effect_pass":force_ok,"NeoHookeanShell_pass":shell_ok,"hook":hook}
         return {"status":"PASS","animator_registered":True,"mean_delta_z_m":dz,
+                "runtime_shell_constitution":shell_type,
                 "force_constitution":hook.get("force_constitution"),
                 "animator_calls":hook.get("animator_calls"),
                 "external_force_enabled_mask":True,"backend":"Genesis FEM.Cloth + IPCCoupler + libuipc CUDA"}
