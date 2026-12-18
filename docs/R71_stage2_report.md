@@ -144,7 +144,7 @@ The v3 implementation update adds:
 3. **Recruitment audit:** CSV records outer advance, inner-tail shortening and their mismatch. The acceptance gate allows at most 0.5 mm growth in tail span; recruitment mismatch tolerance is max(1.0 mm, 25% of the larger displacement).
 4. **Numerical convergence probe:** stretch iterations are increased to 64 while the scene dt, five PBD substeps, bending compliance, stretch compliance, geometry, membrane density, gas law and pump curve remain unchanged. This is a solver-convergence experiment only.
 5. **Pressure-field activation correction:** Genesis Custom force fields default inactive. The runner now explicitly activates the pressure field after scene build and fails closed if it is not active.
-6. **Acceptance gates:** OD <= 50.0 mm; at least 95% of lip increments nonnegative within the configured tolerance; tail span growth <= 0.5 mm; material recruitment balance within the stated tolerance; pressure sourced only from pump flow plus pV=mRT. Particle contact audit does not replace a required visual penetration review or triangle-level CCD.
+6. **Acceptance gates:** OD 48.4–50.0 mm (0.1 mm measurement tolerance below the 48.5 mm nominal lower edge); at least 95% of lip increments nonnegative within the configured tolerance; tail span growth <= 0.5 mm; material recruitment balance within the stated tolerance; pressure sourced only from pump flow plus pV=mRT. Particle contact audit does not replace a required visual penetration review or triangle-level CCD.
 
 ### Pressure-field activation audit
 
