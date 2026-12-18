@@ -564,6 +564,15 @@ def cavity_drive_nodal_forces(current_positions, faces, face_tags, outer_indices
     if bool(cfg.get("ipc", {}).get("inner_feed_pressure", True)):
         m2 = np.asarray(face_tags) == 2
         tri[m2] = -p * areas[m2, None] * normals[m2]
+    # (2b) FOLD LIP surface pressure: the real eversion drive. Gas acts on the
+    # 180-degree return; the pressure couple across the fold produces a ROLLING
+    # moment (material recruits over the lip) instead of a pure tensile pull.
+    # lip_pressure_sign is +1/-1 (direction judged by experiment); default off
+    # so all historical experiments remain reproducible.
+    if bool(cfg.get("ipc", {}).get("lip_surface_pressure", False)):
+        m1 = np.asarray(face_tags) == 1
+        sgn = float(cfg.get("ipc", {}).get("lip_pressure_sign", 1.0))
+        tri[m1] = sgn * p * areas[m1, None] * normals[m1]
     for corner in range(3):
         np.add.at(nodal, faces[:, corner], tri / 3.0)
 
