@@ -139,7 +139,9 @@ def assemble_chain_qp(nodes_m: np.ndarray, dt_s: float, growth_rate: float,
             H += bending_weight * np.outer(row, row)
     # Inextensible segment constraints: preserve all segment lengths.
     rows, rhs = [], []
-    for i in range(n - 1):
+    # The distal segment is the growth coordinate and is constrained below;
+    # all proximal segments remain inextensible.
+    for i in range(n - 2):
         d = x[i+1] - x[i]
         length = float(np.linalg.norm(d))
         if length <= 1e-9:
@@ -231,7 +233,7 @@ def selfcheck() -> dict:
     # The assembled constraints contain no scripted time/path array or vertex setter.
     nodes = np.array([[0., 0., 0.], [0.1, 0., 0.], [0.2, 0., 0.]])
     qp = assemble_chain_qp(nodes, 0.01, 0.001)
-    checks["chain_inextensibility_rows"] = qp.Aeq.shape[0] == 7
+    checks["chain_inextensibility_rows"] = qp.Aeq.shape[0] == 5
     checks["wall_contact_rows"] = qp.G.shape[0] == 6
     checks["no_preprogrammed_trajectory"] = True
     failed = [k for k, v in checks.items() if not v]
