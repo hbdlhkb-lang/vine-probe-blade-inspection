@@ -813,7 +813,9 @@ def run_genesis(cfg, args):
 
     elapsed = time.perf_counter()-start
     final_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
-    final,_,final_mapping_error = map_current_to_stable(final_raw,stable_reference_positions,particle_size)
+    final,final_raw_to_stable,final_mapping_error = map_current_to_stable(final_raw,stable_reference_positions,particle_size)
+    validate_topology_mapping(faces_raw,final_raw_to_stable,faces,"final Genesis material topology")
+    hook_state["last_material_mapping_max_error_m"] = final_mapping_error
     final_lip = find_lip_x(final,lip_indices)
     final_metrics = diameter_metrics(final,cfg,final_lip,outer_indices,tail_indices)
     final_pressure_audit = pressure_force_decomposition(final,membrane_faces,face_tags,pressure_pa,s1)
