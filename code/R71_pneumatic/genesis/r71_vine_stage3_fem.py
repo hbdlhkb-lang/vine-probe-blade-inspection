@@ -617,7 +617,7 @@ def run_genesis(cfg, args):
 
     gs.init(backend=gs.gpu,logging_level="warning")
     sim_options = gs.options.SimOptions(dt=dt,substeps=substeps,gravity=(0.0,0.0,0.0))
-    fem_options = gs.options.FEMOptions(dt=solver_dt,damping=float(cfg["fem"]["damping"]),use_implicit_solver=True)
+    fem_options = gs.options.FEMOptions(dt=solver_dt,damping=float(cfg["fem"]["damping"]),use_implicit_solver=False)
     coupler_options = gs.options.IPCCouplerOptions()
     scene = gs.Scene(sim_options=sim_options,fem_options=fem_options,
                      coupler_options=coupler_options,show_viewer=False)
@@ -706,6 +706,8 @@ def run_genesis(cfg, args):
                 current_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
                 current,raw_to_stable,mapping_error = map_current_to_stable(current_raw,stable_reference_positions,particle_size)
                 nodal_stable = pressure_nodal_forces(current,membrane_faces,pressure_pa,s1)
+                if pressure_pa == 0.0 and np.count_nonzero(nodal_stable) != 0:
+                    raise RuntimeError("Zero gauge pressure produced nonzero membrane nodal force")
                 force_state["forces"] = nodal_stable[raw_to_stable]
                 force_state["source_positions"] = current_raw.copy()
                 hook_state["last_material_mapping_max_error_m"] = mapping_error
@@ -806,7 +808,7 @@ def run_genesis(cfg, args):
         if candidate is not None:
             coupler = getattr(candidate,"coupler",None) or getattr(candidate,"_coupler",None)
             if coupler is not None: break
-    shell_type = type(getattr(coupler,"_ipc_nks",None)).__name__ if coupler is not None else "UNKNOWN"
+    shell_type = type(getattr(coupler,"_ipc_strain_limiting_shell",None)).__name__ if coupler is not None else "UNKNOWN"
     material_model_gate = ("StrainLimitingBaraffWitkinShell" in shell_type)
     acceptance = {
         "outer_OD_band_no_ballooning":{"pass":bool(od_gate),"min_OD_mm":od_min,"max_OD_mm":od_max,
