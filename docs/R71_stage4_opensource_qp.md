@@ -1,102 +1,143 @@
-# R71 Stage 4 — open-source-informed gas-driven QP chain
+# R71 Stage 4 — gas-driven reduced-order QP time integration
 
-Status: **code scaffold pushed; local Genesis/physics validation pending**.
+## Status and claim boundary
 
-## Main solver choice
+Stage 4 now has a runnable reduced-order time integrator:
+`r71_stage4_opensource_qp.py` exposes `run_simulation(config)`, a CLI,
+CSV/JSON output, and an automated 1.5 s CI diagnostic. It is an independent
+discrete-chain QP implementation informed by DiffVineSimPy's constrained
+configuration update. It is **not** a Genesis FEM/IPC simulation, not a
+faithful reproduction of DiffVineSimPy, and not evidence of physical eversion.
 
-Stage 4 uses a discrete-chain QP formulation as the primary direction, guided by
-the architecture described in CoMMALab/DiffVineSimPy (`sim/vine.py`): solve a
-constrained next configuration rather than prescribing a centerline trajectory.
-ActVineSimPy's PBD implementation remains a comparison/backup reference. This
-repository contains an independent adapter, not copied upstream solver code
-and not a claim of bit-for-bit or experimentally validated reproduction.
+## Frozen gas boundary and area closure
 
-The current kernel assembles a small dense QP with:
-- proximal-segment inextensibility;
-- a distal growth-length equality driven by the current distal tangent;
-- a fixed root node;
-- discrete curvature regularization;
-- blade leaf/web wall half-space inequalities.
+The runtime loads the Stage-3 frozen file
+`r71_vine_stage3_fem_config.json`, including:
+- R=0.02425 m;
+- r_inner=R-2*r_lip=0.01825 m, with frozen r_lip=0.003 m;
+- V0=0.0015 m^3;
+- p_onset=13.79 kPa gauge;
+- T=293.15 K, p_atm=101325 Pa, R_air=287.05 J/(kg K);
+- Q_free=max(0,16.5-11.25*p_bar,gauge) L/min.
 
-The distal segment is the growth coordinate; it is not simultaneously frozen
-by an inextensibility equality. No future path, time-indexed trajectory, or
-kinematic vertex setter is used.
+The two area quantities retain separate physical roles:
+- A_tip: open-tip axial pressure-resultant area;
+- A_gas=dV_eff/dL: derivative of the Stage-3 pressure-work control volume.
 
-## Gas-driven growth boundary
+For the current Stage-3 annular closure they have the same numerical value,
+pi(R^2-r_inner^2) approximately 8.011e-4 m^2, but are not interchangeable
+definitions. The full-bore area is not used for the gas growth volume. The
+Stage-3 source defines V_eff=V0+A_gas*L_growth.
 
-The exogenous upstream `grow_rate` input is replaced by:
+## Self-consistent gas/startup/growth equations
 
-`dL/dt = Q_free_air(p_gauge) * p_atm / (A_gas * p_abs)`
+Before eversion starts, the control volume is the fixed initial volume V0.
+The pump pressurizes it according to the ideal-gas equation and the pump curve.
+The fixed-volume pressure ODE has the exact solution implemented in
+_pressure_after_fixed_volume_fill:
 
-with `Q_free_air=max(0,16.5-11.25*p_bar) L/min`, where
-`p_bar=p_gauge_Pa/1e5` and `p_abs=p_atm+p_gauge`.
+dp_g/dt = (p_atm/V0) * Q_free(p_g)
 
-- `A_gas=dV_gas/dL` is the gas-volume growth area.
-- `A_tip=pi*(R_outer^2-R_inner^2)` is the open-tip axial pressure-resultant area.
-- These are separate quantities and must not be silently equated.
-- The conversion assumes the pump curve is standard/free-air flow referenced
-  to ambient pressure. If the source curve is actual outlet volumetric flow,
-  the pressure conversion must be changed.
-- Gas update is isothermal ideal-gas mass balance with ambient-reference density.
-  `leakage_modeled=false`.
+Growth starts when p_g=p_onset=13.79 kPa, a frozen Stage-3 acceptance
+threshold rather than a newly fitted material parameter.
 
-The code deliberately requires the caller to supply `A_gas`; its physical
-control-volume value remains to be confirmed from the adopted gas boundary.
+After onset:
 
-**Important coupling caveat:** do not update pressure by using the same
-`dV=A_gas*dL` volume increment and the growth-rate equation simultaneously.
-With free-air mass inflow `dm/dt=rho_ambient*Q_free_air`, that substitution
-makes the ideal-gas pressure derivative cancel identically. The growth law is
-therefore a pressure-to-growth boundary; pressure must come from an independent
-pneumatic plenum/reservoir model, measured pressure, or validated gas solver.
-`gas_mass_update` accordingly accepts an independently computed
-`volume_new_m3` rather than silently closing this loop.
+dm/dt = rho_ambient * Q_free_air(p_g)
 
-## Contact and bending status
+dL/dt = Q_free_air(p_g) * p_atm / (A_gas * p_abs)
 
-Frozen geometric contact references are leaf lower wall
-`Y=-(R+0.30 mm)` and spar-web planes `Z=±269.5 mm`. `MU_WALL=0.20` is
-recorded as the target wall-friction coefficient. The present QP kernel only
-uses normal half-space inequalities: Coulomb friction is **not yet solved**.
-Likewise, curvature regularization is a numerical placeholder, not a calibrated
-pressure-dependent wrinkling moment. These must not be reported as completed.
+V_eff = V0 + A_gas * L_growth
 
-## Upstream reference and licensing register
+p_abs * V_eff = m * R_air * T
 
-| Reference | Use in Stage 4 | License check |
-|---|---|---|
-| CoMMALab/DiffVineSimPy, `sim/vine.py` and `sim/solver.py` | Primary QP architecture and constraint organization reference | No root LICENSE file was found in the inspected repository snapshot; license unverified. No source code copied. |
-| CoMMALab/ActVineSimPy, `pbd_vine.py` | PBD alternative and contact/growth comparison | No root LICENSE file was found in the inspected repository snapshot; license unverified. No source code copied. |
-| charm-lab/Vine_Simulator, `contact.jl`, `dynamics.jl`, `growth.jl` | Contact/growth constraint organization comparison | No root LICENSE file was found in the inspected repository snapshot; license unverified. No source code copied. |
-| Ahsoka/VinePlanner | Pressure/friction propagation plausibility reference only | MIT; its LDPE-specific fitted constants are not transplanted. |
-| SPROUT-MITLL/sprout | Hardware/control architecture reference, not forward solver | MIT. |
-| xxm19/panovine | Distributed camera/data/policy reference, not forward solver | MIT. |
-| SOFA soft-growing-robots | Local U-fold geometry comparison only | MIT. Not the Stage 4 main solver. |
+With no leakage and isothermal gas, the two flow terms balance:
+dm*R_air*T = p_atm*Q_free*dt = p_abs*dV_eff. Thus pressure is held
+approximately at the onset pressure during steady growth. The earlier
+"cancellation" was not a reason to invent a second reservoir: it is the
+expected steady-growth pressure balance. The code explicitly handles the
+within-step transition from fixed-volume filling to growth, including the mass
+that entered during the filling portion of that step.
 
-A missing/unverified license is not permission to copy code. Stage 4 is a clean,
-independent implementation of a generic gas boundary and chain-QP adapter.
-Recheck upstream license files before any future source-code import.
+This closure assumes the pump curve is truly free-air flow referenced to ambient
+conditions, the gas is well mixed/isothermal, the effective annular volume is
+the Stage-3 control volume, and leakage/line losses are negligible. Those
+assumptions remain unvalidated; leakage_modeled=false.
 
-## Local checks
+## QP, contact and friction
 
-From `code/R71_pneumatic/genesis`:
+Each time step:
+1. Evaluate pump flow at current gauge pressure.
+2. Fill at fixed V0 until onset if needed.
+3. Compute growth rate from current absolute pressure and A_gas.
+4. Update gas mass and expanding volume consistently.
+5. Assemble and solve the discrete-chain QP using the current distal tangent.
+6. Record pressure, flow, growth, chain geometry, segment-length residuals and
+   contact diagnostics.
+
+The QP includes root fixation, proximal inextensibility, distal growth equality,
+curvature regularization, and normal wall half-space constraints for the leaf
+lower wall and spar-web planes. No future centerline trajectory is scripted.
+
+**Wall friction mu_wall=0.20 is not solved.** It is retained as a target
+parameter and emitted with wall_friction_status=NOT_SOLVED_NOT_CLAIMABLE.
+The current contact implementation is normal-only. A follow-up friction stage
+must first validate stable active normal constraints/reactions, then add a
+sequentially linearized Coulomb cone/tangent-force bound ||f_t||<=mu*f_n
+(or its polygonal QP approximation), with stick/slip tests and
+energy-dissipation checks. Do not interpret the current
+contact_normal_reaction_proxy as Newtons: it is an optimizer multiplier
+proxy, not a calibrated physical contact force.
+
+## Wrinkling alpha and C10
+
+wrinkling_alpha_per_pa remains configurable and defaults to zero.
+The pressure-softening relation is a phenomenological calibration proxy.
+C10=50.3 MPa is a hyperelastic material parameter; it is **not** alpha and
+cannot be converted directly into alpha. Calibration requires measured or
+high-fidelity computed fold moment versus pressure for the actual film,
+thickness, fold geometry and boundary conditions. The report keeps
+material-calibrated wrinkling moment in not_claimable.
+
+## Run commands
+
+From code/R71_pneumatic/genesis:
 
 ```powershell
 python -m py_compile r71_stage4_opensource_qp.py test_r71_stage4_opensource_qp.py
+python r71_stage4_opensource_qp.py --selfcheck
 python -m unittest -v test_r71_stage4_opensource_qp.py
-python r71_stage4_opensource_qp.py
+python r71_stage4_opensource_qp.py --duration-s 1.5 --dt-s 0.01 --csv artifacts/stage4/run_1p5s.csv --report artifacts/stage4/run_1p5s.json
+python r71_stage4_opensource_qp.py --duration-s 20.7 --dt-s 0.01 --csv artifacts/stage4/run_20p7s.csv --report artifacts/stage4/run_20p7s.json
 ```
 
-These tests cover pump-curve units/cutoff, absolute-pressure use, distinct
-`A_tip`/`A_gas`, mass update, chain constraint dimensions, and the
-no-scripted-path contract. They do **not** validate the local Genesis API,
-DiffVineSimPy numerical equivalence, friction, wrinkling calibration, leakage,
-1.5 s behavior, or 20.7 s behavior.
+The reduced-order integration step defaults to 0.01 s for this small QP chain.
+It is **not** a replacement for or modification of the frozen Genesis FEM
+solver step (Stage-3 config dt=0.0001 s).
 
-## Claim boundary
+CSV includes step/time, gauge and absolute pressure, free-air flow, growth rate,
+total chain length, tip coordinates, segment-length error, A_tip, A_gas,
+effective gas volume, active wall constraints and a clearly named
+QP contact-reaction proxy. JSON includes the closure equations, files, final
+state, leakage_modeled=false, and not_claimable.
 
-`not_claimable` remains active for physical eversion, Genesis runtime,
-blade-scale operation, material-calibrated wrinkling moment, and frictional
-contact solve. `resolution_proxy` and `leakage_modeled=false` remain mandatory
-in generated reports. Do not mark Stage 4 physically validated until the
-user's local selfcheck and runtime runs have been inspected.
+## Automated CI
+
+.github/workflows/stage4-gas-qp.yml runs py_compile, selfcheck, unittest,
+and the 1.5 s diagnostic on pushes to this branch, then uploads the CSV/JSON
+artifact. This checks the reduced-order Python implementation in Ubuntu CI;
+it does not execute the user's local Genesis 1.6 CUDA installation.
+
+## Open-source provenance
+
+| Reference | Use | License state |
+|---|---|---|
+| CoMMALab/DiffVineSimPy sim/vine.py, sim/solver.py | Primary constrained-QP architecture reference | No root LICENSE found in inspected snapshot; unverified; no code copied |
+| CoMMALab/ActVineSimPy pbd_vine.py | PBD comparison/backup | No root LICENSE found in inspected snapshot; unverified; no code copied |
+| charm-lab/Vine_Simulator | Contact/growth organization comparison | No root LICENSE found in inspected snapshot; unverified; no code copied |
+| Ahsoka/VinePlanner | Pressure/friction propagation plausibility only | MIT; LDPE-fitted constants not transplanted |
+| SPROUT-MITLL/sprout | Hardware/control reference | MIT |
+| xxm19/panovine | Distributed sensing/data reference | MIT |
+| SOFA soft-growing-robots | Local fold geometry comparison | MIT |
+
+Do not copy upstream source unless its license is verified and compatible.
