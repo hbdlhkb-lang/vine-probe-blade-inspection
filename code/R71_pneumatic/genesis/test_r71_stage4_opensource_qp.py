@@ -26,9 +26,9 @@ class Stage4GasAndQPTests(unittest.TestCase):
 
     def test_mass_balance(self):
         state = initial_gas_state(1.5e-3, P_ATM)
-        nxt = gas_mass_update(state, 0.01, math.pi * 0.02425**2, 0.0)
+        nxt = gas_mass_update(state, 0.01, state.volume_m3 * 0.99, 0.0)
         self.assertGreaterEqual(nxt.mass_kg, state.mass_kg)
-        self.assertGreater(nxt.volume_m3, state.volume_m3)
+        self.assertLess(nxt.volume_m3, state.volume_m3)
 
     def test_qp_chain_has_no_scripted_path(self):
         x = np.array([[0., 0., 0.], [0.1, 0., 0.], [0.2, 0., 0.]])
