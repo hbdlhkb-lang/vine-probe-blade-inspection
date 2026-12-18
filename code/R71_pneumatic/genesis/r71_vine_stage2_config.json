@@ -57,9 +57,9 @@
     "dt_s": 0.0001,
     "duration_s": 3,
     "explicit_stability_observation": {
-      "dt_2e-4_s": "pressure_volume_oscillation_and_false_blowup_observed",
-      "dt_5e-5_s": "stable_in_local_harness",
-      "scope": "local measured result; formal runner must be retested"
+      "dt_1e-4_s_substeps_5": "user_local_harness_baseline; formal repository runner requires rerun",
+      "dt_5e-5_s": "previous runner setting; not the aligned baseline",
+      "scope": "user-reported local measurements; not independently reproduced by this repository runner"
     },
     "harness_alignment": {
       "reference": "user-local r71_stage2_evert_run.py",
