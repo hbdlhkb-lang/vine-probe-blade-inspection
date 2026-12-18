@@ -25,7 +25,7 @@ The runner does not prescribe p(t), lip_x(t), diameter(t), or a growth velocity.
 
 ## Contact and topology strategy
 
-Genesis PBD's native collision pass uses spatial hashing and particle-particle separation. Its collision predicate excludes pairs whose rest distance is not greater than the particle diameter; this is the solver's topology-neighbour filter. The Stage 2 runner enables this native path through one PBD Cloth entity, a particle size no greater than the circumferential mesh edge, a tight hash-grid domain, and a 5e-5 s step.
+Genesis PBD's native collision pass uses spatial hashing and particle-particle separation. Its collision predicate excludes pairs whose rest distance is not greater than the particle diameter; this is the solver's topology-neighbour filter. The Stage 2 runner enables this native path through one PBD Cloth entity, a particle size no greater than the circumferential mesh edge, a tight hash-grid domain, dt=1e-4 s per scene step, and five PBD substeps (2e-5 s each).
 
 The runner explicitly activates the Genesis Custom pressure force field after scene build; Genesis force fields are inactive by default. It adds a fail-closed audit of nonlocal particle pairs. The v3 diagnostic continues to the requested duration even when residual pairs remain, so OD and tail failure modes can be measured over the full window. Any nonzero residual fails the contact acceptance gate and requires a separate visual penetration review.
 
