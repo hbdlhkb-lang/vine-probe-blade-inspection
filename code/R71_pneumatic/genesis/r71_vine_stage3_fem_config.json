@@ -48,7 +48,7 @@
   },
   "time": {
     "dt_s": 0.0001,
-    "duration_s": 3,
+    "duration_s": 20.7,
     "explicit_stability_observation": {
       "dt_1e-4_s_substeps_5": "user_local_harness_baseline; formal repository runner requires rerun",
       "dt_5e-5_s": "previous runner setting; not the aligned baseline",
