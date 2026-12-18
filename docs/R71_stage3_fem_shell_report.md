@@ -206,3 +206,12 @@ python code/R71_pneumatic/genesis/r71_vine_stage3_fem.py --duration-s 1.5 --repo
 ```
 
 Then run each ablation into a separate output directory, changing only the named flag. Compare lip growth, lip negative-step fraction, inner-tail OD/span, pressure history, contact residuals, work balance, and stretch/bending estimates. Do not use a no-contact result as a physical success claim.
+
+
+### Follow-up acceptance safeguards and diagnostic scale
+
+- The default contact ratio is set to 0.4166666667, so a 0.12 mm film derives exactly 5.0e-5 m d_hat, matching the reported local diagnostic. The same derived d_hat is now explicitly passed into the zero-load selfcheck as well as the force probe and production run.
+- A lip-growth gate requires at least one particle spacing (2.5 mm) over the requested diagnostic interval. This is only a minimum resolvability/failure detector, not a performance pass criterion.
+- A conservative inner-tail OD retention warning/gate flags retention below 80% of its initial value. This is a diagnostic threshold, not a material specification. Even if all numeric gates pass, the report status remains pending bench validation and is never labeled a physical pass.
+- The total gas-work minus total surface-work residual includes radial pressure work. For the axial area consistency check, use the separate gas-work minus lip-axial-work residual.
+- A Stage-1 triangulated surface calculation gives a lip projected-area / analytic annulus-area ratio of about 0.964; the selfcheck allows an 8% discretization band.
