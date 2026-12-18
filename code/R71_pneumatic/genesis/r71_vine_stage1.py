@@ -301,7 +301,6 @@ def integrate_gas(cfg: dict, dt: float, steps: int,
     """
     gas=cfg["gas"]; ambient=gas["ambient_pressure_Pa"]; temp=gas["temperature_K"]
     rho=ambient/(gas["R_specific_J_kgK"]*temp)
-    mass=rho*gas["initial_volume_m3"]
     if V_mesh is None:
         volume_at=lambda i: float(gas["initial_volume_m3"])
     elif callable(V_mesh):
@@ -313,6 +312,11 @@ def integrate_gas(cfg: dict, dt: float, steps: int,
         if volumes.shape != (steps+1,):
             raise ValueError("V_mesh sequence must contain steps+1 volumes")
         volume_at=lambda i: float(volumes[i])
+    # Initialize gas mass using the exact same t=0 control volume used below.
+    V0=float(volume_at(0))
+    if not math.isfinite(V0) or V0 <= 0:
+        raise ValueError("Initial V_mesh volume must be finite and positive")
+    mass=rho*V0
     rows=[]
     for i in range(steps+1):
         t=i*dt
@@ -402,6 +406,16 @@ def run_selfcheck(cfg: dict):
     tests["pressure_face_force_sign"]="positive p*A*n"
     gas_preview=integrate_gas(cfg,1e-4,2,V_mesh=v_mesh)
     assert len(gas_preview)==3 and all(row[5]>0 for row in gas_preview)
+    initial_gauge_pa=float(gas_preview[0][1])
+    assert abs(initial_gauge_pa)<1e-6, (
+        f"Gas preview initial gauge pressure must be approximately zero; got {initial_gauge_pa} Pa"
+    )
+    tests["gas_preview_initial_state"]={
+        "rows_0_gauge_pressure_Pa":initial_gauge_pa,
+        "initial_volume_m3":float(gas_preview[0][5]),
+        "mass_initialization":"rho_ambient * V_mesh(0)",
+        "pass":True
+    }
     tests["gas_preview_contract"]={
         "mode":"constant_volume_preview_only","status":"NOT physical",
         "pressure_curve_claimable":False,
@@ -441,6 +455,7 @@ def main():
         result["gas_preview_mode"]="constant_volume_preview_only"
         result["gas_preview_status"]="NOT physical; pressure curve not claimable (dynamic Genesis V_mesh/CSV not connected)"
         result["gas_preview_rows"]=integrate_gas(cfg,args.dt,args.steps,V_mesh=V_mesh)[:3]
+        result["gas_preview_initial_gauge_pressure_Pa"]=float(result["gas_preview_rows"][0][1])
     result["genesis_runtime"]="PENDING_LOCAL: Genesis 1.6 scene/remesh/Custom callback integration not executed here"
     args.report.parent.mkdir(parents=True,exist_ok=True)
     args.report.write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding="utf-8")
