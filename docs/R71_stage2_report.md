@@ -27,7 +27,7 @@ The runner does not prescribe p(t), lip_x(t), diameter(t), or a growth velocity.
 
 Genesis PBD's native collision pass uses spatial hashing and particle-particle separation. Its collision predicate excludes pairs whose rest distance is not greater than the particle diameter; this is the solver's topology-neighbour filter. The Stage 2 runner enables this native path through one PBD Cloth entity, a particle size no greater than the circumferential mesh edge, a tight hash-grid domain, and a 5e-5 s step.
 
-The runner explicitly activates the Genesis Custom pressure force field after scene build; Genesis force fields are inactive by default. It adds a fail-closed audit of nonlocal particle pairs. If an unresolved nonlocal pair remains inside the particle contact distance at an audit point, the run stops instead of allowing a known particle-contact failure to be reported as successful eversion.
+The runner explicitly activates the Genesis Custom pressure force field after scene build; Genesis force fields are inactive by default. It adds a fail-closed audit of nonlocal particle pairs. The v3 diagnostic continues to the requested duration even when residual pairs remain, so OD and tail failure modes can be measured over the full window. Any nonzero residual fails the contact acceptance gate and requires a separate visual penetration review.
 
 Important limitation: Genesis native PBD particle collision is not vertex-triangle / edge-edge continuous collision detection. Triangle-level CCD and a full XPBD contact projection are explicitly DEFERRED. Therefore this version does not claim guaranteed elimination of every triangle intersection. A positive particle-contact audit is necessary but not sufficient for a no-self-intersection claim.
 
