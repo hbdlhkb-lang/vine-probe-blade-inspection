@@ -867,7 +867,20 @@ def run_genesis(cfg, args):
     sim_options = gs.options.SimOptions(dt=dt,substeps=substeps,gravity=(0.0,0.0,0.0))
     fem_options = gs.options.FEMOptions(dt=solver_dt,damping=float(cfg["fem"]["damping"]),use_implicit_solver=False)
     contact_d_hat_m = resolve_contact_d_hat(cfg)
-    coupler_options = gs.options.IPCCouplerOptions(contact_d_hat=contact_d_hat_m)
+    diagnostic_disable_contact = bool(getattr(args, "diagnostic_disable_contact", False))
+    diagnostic_disable_contact_friction = bool(getattr(args, "diagnostic_disable_contact_friction", False))
+    diagnostic_friction_mu = (float(cfg["friction"]["mu_self"])
+        if getattr(args, "diagnostic_friction_mu", None) is None
+        else float(args.diagnostic_friction_mu))
+    diagnostic_bending_scale = float(getattr(args, "diagnostic_bending_scale", 1.0))
+    if diagnostic_friction_mu < 0.0 or diagnostic_bending_scale < 0.0:
+        raise ValueError("Diagnostic friction_mu and bending scale must be non-negative")
+    energy_cfg = json.loads(json.dumps(cfg))
+    energy_cfg["material"]["bending_stiffness_Nm"] *= diagnostic_bending_scale
+    coupler_options = gs.options.IPCCouplerOptions(
+        contact_d_hat=contact_d_hat_m,
+        contact_enable=not diagnostic_disable_contact,
+        contact_friction_enable=not (diagnostic_disable_contact or diagnostic_disable_contact_friction))
     scene = gs.Scene(sim_options=sim_options,fem_options=fem_options,
                      coupler_options=coupler_options,show_viewer=False)
 
@@ -884,8 +897,8 @@ def run_genesis(cfg, args):
             nu=float(cfg["material"]["nu"]),
             rho=float(cfg["material"]["rho_kg_m3"]),
             thickness=float(cfg["material"]["thickness_m"]),
-            bending_stiffness=float(cfg["material"]["bending_stiffness_Nm"]),
-            friction_mu=float(cfg["friction"]["mu_self"]),
+            bending_stiffness=float(cfg["material"]["bending_stiffness_Nm"])*diagnostic_bending_scale,
+            friction_mu=diagnostic_friction_mu,
             contact_resistance=cfg["ipc"].get("contact_resistance_Pa"))
         cloth = scene.add_entity(material=material,
             morph=gs.morphs.Mesh(file=str(obj_path),pos=(0.0,0.0,0.0)),
@@ -922,7 +935,7 @@ def run_genesis(cfg, args):
     lip_indices = identify_initial_lip_indices(rest,cfg)
     lip_x0 = find_lip_x(rest,lip_indices)
     hinge_topology = build_hinge_topology(faces)
-    energy_audit = estimate_shell_energy(rest, rest, faces, cfg, hinge_topology)
+    energy_audit = estimate_shell_energy(rest, rest, faces, energy_cfg, hinge_topology)
     stable_reference_positions = rest.copy()
     previous_lip = lip_x0
     v0 = float(cfg["gas"]["V0_m3"])
@@ -1047,7 +1060,7 @@ def run_genesis(cfg, args):
                 tail_short = initial_tail_span_mm-float(last_metrics["inner_tail_axial_span_mm"])
                 mismatch = abs(outer_adv-tail_short)
                 last_div = ""
-            energy_audit = estimate_shell_energy(rest, current, faces, cfg, hinge_topology)
+            energy_audit = estimate_shell_energy(rest, current, faces, energy_cfg, hinge_topology)
             writer_row = {"step":step,"time_s":step*dt,"lip_x_m":lip_x,
                 "lip_increment_m":increment,
                 "lip_nonnegative_fraction":nonnegative_lip_steps/max(1,step),
@@ -1207,6 +1220,11 @@ def run_genesis(cfg, args):
         "pressure_face_decomposition_initial_1kPa":initial_pressure_audit,
         "pressure_face_decomposition_final":final_pressure_audit,
         "virtual_root_annulus":{"area_m2":virtual_root_area_m2,"pressure_force_N":0.0},
+        "diagnostic_overrides":{"contact_enable":not diagnostic_disable_contact,
+            "contact_friction_enable":not (diagnostic_disable_contact or diagnostic_disable_contact_friction),
+            "material_friction_mu":diagnostic_friction_mu,
+            "bending_stiffness_scale":diagnostic_bending_scale,
+            "purpose":"real FEM/IPC solver ablation; not a physical acceptance configuration unless all frozen baseline values are restored"},
         "contact":{"contact_audit":last_contact,"ipc_coupler":"enabled",
             "contact_d_hat_m":contact_d_hat_m,
             "contact_d_hat_film_thickness_ratio":float(cfg["contact"]["contact_d_hat"]["thickness_ratio"]),
@@ -1235,6 +1253,14 @@ def main():
     ap.add_argument("--selfcheck",action="store_true")
     ap.add_argument("--duration-s",type=float,default=None)
     ap.add_argument("--gpu",action="store_true")
+    ap.add_argument("--diagnostic-disable-contact",action="store_true",
+                    help="Ablation only: disable IPC contact detection; still runs real FEM dynamics.")
+    ap.add_argument("--diagnostic-disable-contact-friction",action="store_true",
+                    help="Ablation only: disable IPC contact friction while retaining contact.")
+    ap.add_argument("--diagnostic-friction-mu",type=float,default=None,
+                    help="Ablation only: override FEM cloth friction_mu (e.g. 0.0).")
+    ap.add_argument("--diagnostic-bending-scale",type=float,default=1.0,
+                    help="Ablation only: multiply frozen bending stiffness (e.g. 0.1).")
     ap.add_argument("--report",type=Path,default=DEFAULT_REPORT)
     ap.add_argument("--csv",type=Path,default=DEFAULT_CSV)
     args = ap.parse_args()
