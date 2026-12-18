@@ -402,19 +402,55 @@ def pressure_nodal_forces(current_positions, faces, pressure_pa, s1):
 
 
 def _unique_spatial_map(source_positions, query_positions, max_distance_m, label):
-    """Return query-index -> source-index bijection using live geometric anchors."""
-    from scipy.spatial import cKDTree
+    """Return query-index -> source-index bijection.
+
+    Prefer stable array identity when every same-index pair remains within the
+    strict drift threshold. If identity is not geometrically admissible, solve
+    the global one-to-one correspondence with a minimum-cost assignment.
+    """
+    from scipy.optimize import linear_sum_assignment
+    from scipy.spatial.distance import cdist
+
     source = np.asarray(source_positions, dtype=np.float64)
     query = np.asarray(query_positions, dtype=np.float64)
+    limit = float(max_distance_m)
     if source.shape != query.shape or source.ndim != 2 or source.shape[1] != 3:
         raise RuntimeError(f"{label}: source/query vertex shapes differ: {source.shape} vs {query.shape}")
-    distances, indices = cKDTree(source).query(query, k=1)
-    if len(np.unique(indices)) != len(indices):
-        raise RuntimeError(f"{label}: nearest-anchor mapping is not one-to-one")
-    max_d = float(np.max(distances)) if len(distances) else 0.0
-    if max_d > float(max_distance_m):
-        raise RuntimeError(f"{label}: anchor drift {max_d:.6g} m exceeds {max_distance_m:.6g} m")
-    return np.asarray(indices, dtype=np.int64), max_d
+    if not np.isfinite(source).all() or not np.isfinite(query).all():
+        raise RuntimeError(f"{label}: source/query coordinates contain NaN or Inf")
+    if not np.isfinite(limit) or limit <= 0.0:
+        raise RuntimeError(f"{label}: invalid maximum mapping distance {limit}")
+
+    # Fast path: Genesis/libuipc commonly preserves vertex order. Do not let
+    # a nearest-neighbor tie between adjacent vertices destroy this identity.
+    identity_distances = np.linalg.norm(query - source, axis=1)
+    identity_max = float(np.max(identity_distances)) if len(identity_distances) else 0.0
+    if identity_max <= limit:
+        return np.arange(len(query), dtype=np.int64), identity_max
+
+    # Fallback only when identity is not admissible. Hungarian assignment
+    # minimizes total correspondence distance while enforcing a bijection.
+    cost = cdist(query, source, metric="euclidean")
+    query_rows, source_cols = linear_sum_assignment(cost)
+    if len(query_rows) != len(query) or len(source_cols) != len(source):
+        raise RuntimeError(
+            f"{label}: optimal assignment is incomplete "
+            f"({len(query_rows)} query / {len(source_cols)} source for {len(query)} vertices)"
+        )
+    query_to_source = np.empty(len(query), dtype=np.int64)
+    query_to_source[query_rows] = source_cols
+    assigned_distances = cost[query_rows, source_cols]
+    max_assigned = float(np.max(assigned_distances)) if len(assigned_distances) else 0.0
+    if max_assigned > limit:
+        nearest_distances = cdist(query, source, metric="euclidean").min(axis=1)
+        duplicate_nearest = len(query) - len(np.unique(np.argmin(cost, axis=1)))
+        raise RuntimeError(
+            f"{label}: optimal one-to-one assignment exceeds drift threshold; "
+            f"max_assigned={max_assigned:.6g} m, limit={limit:.6g} m, "
+            f"nearest_neighbor_duplicate_queries={duplicate_nearest}, "
+            f"max_nearest_distance={float(np.max(nearest_distances)):.6g} m"
+        )
+    return query_to_source, max_assigned
 
 
 def map_current_to_stable(current_positions, previous_stable_positions, particle_size_m):
