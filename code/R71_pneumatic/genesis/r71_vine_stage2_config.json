@@ -142,6 +142,8 @@
     "recruitment_absolute_tolerance_mm": 1,
     "recruitment_relative_tolerance": 0.25,
     "pressure_source": "pump_curve_plus_pV_mRT_only",
-    "contact_visual_review": "required; particle audit is not triangle CCD"
+    "contact_visual_review": "required; particle audit is not triangle CCD",
+    "outer_OD_min_mm": 48.4,
+    "outer_OD_min_tolerance_below_nominal_mm": 0.1
   }
 }
