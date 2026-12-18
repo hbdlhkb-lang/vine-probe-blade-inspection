@@ -348,7 +348,15 @@ def _advance_gas_and_growth(state: GasState, dt_s: float, a_gas: float,
     dm = rho_ambient * q_m3_s * growth_dt
     dv = a_gas * delta_l
     v_new = state.volume_m3 + dv
-    m_new = state.mass_kg + dm
+    # If this step crossed the onset threshold, include the mass accumulated
+    # during the fixed-volume pressurization interval before adding growth flow.
+    mass_at_growth_start = state.mass_kg
+    if p_g < cfg.onset_pressure_pa:
+        mass_at_growth_start = (
+            (cfg.ambient_pressure_pa + cfg.onset_pressure_pa) * state.volume_m3
+            / (cfg.r_specific_j_kgk * cfg.temperature_k)
+        )
+    m_new = mass_at_growth_start + dm
     p_new_abs = m_new * cfg.r_specific_j_kgk * cfg.temperature_k / v_new
     new_state = GasState(m_new, v_new, p_new_abs)
     phase = "STEADY_GROWTH" if growth_dt >= dt_s - 1e-12 else "ONSET_AND_GROWTH"
