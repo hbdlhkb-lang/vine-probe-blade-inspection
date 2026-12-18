@@ -39,6 +39,7 @@ class ParticleMap:
     face_particles: list[np.ndarray]
     particle_mass_kg: np.ndarray
     particle_positions_m: np.ndarray
+    vertex_particle_indices: np.ndarray
     rho_area_kg_m2: float
     max_face_map_distance_m: float
 
@@ -77,7 +78,7 @@ def build_u_fold_surface(cfg: dict) -> SurfaceMesh:
     # Start at the outer wall (L,R), turn around the distal lip, end at inner wall.
     x_lip = L + rlip * np.cos(phi)
     r_lip = R - rlip + rlip * np.sin(phi)
-    x_inner = np.linspace(L, 0.0, n_inner)
+    x_inner = np.linspace(L, L - tail, n_inner)
     r_inner = np.full_like(x_inner, R - 2.0 * rlip)
     x = np.concatenate((x_outer, x_lip, x_inner))
     radius = np.concatenate((r_outer, r_lip, r_inner))
@@ -202,22 +203,24 @@ def post_remesh_face_particle_map(
     total_mass = float(pm.sum())
     surface_area = float(np.sum(triangle_geometry(remesh_vertices, remesh_faces)[0]))
     rho_area = total_mass / max(surface_area, 1e-30)
-    return ParticleMap(fp, pm, pv, rho_area, max(distances, default=0.0))
+    return ParticleMap(fp, pm, pv, nearest, rho_area, max(distances, default=0.0))
 
 
 def distribute_pressure_acceleration(
     vertices: np.ndarray, faces: np.ndarray, pressure_pa: float,
-    mapping: ParticleMap,
+    mapping: ParticleMap, particle_positions: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Return Genesis Custom-force-field acceleration, not force."""
+    """Return acceleration using current remeshed vertex positions."""
+    current_particles = (mapping.particle_positions_m if particle_positions is None
+                         else np.asarray(particle_positions, dtype=float))
+    if current_particles.shape != mapping.particle_positions_m.shape:
+        raise ValueError("Current Genesis particle-position shape changed")
+    if len(mapping.vertex_particle_indices) != len(vertices):
+        raise ValueError("Remesh vertex-to-particle index map shape mismatch")
     nodal_force, _, _, _ = pressure_face_forces(vertices, faces, pressure_pa)
-    particle_force = np.zeros_like(mapping.particle_positions_m)
-    # Transfer remeshed nodal forces to the nearest post-remesh particle.
-    # Mapping is reconstructed from nearest particle for each remesh vertex.
+    particle_force = np.zeros_like(current_particles)
     for vi, force in enumerate(nodal_force):
-        delta = mapping.particle_positions_m - vertices[vi]
-        idx = int(np.argmin(np.einsum("ij,ij->i", delta, delta)))
-        particle_force[idx] += force
+        particle_force[int(mapping.vertex_particle_indices[vi])] += force
     return particle_force / mapping.particle_mass_kg[:,None]
 
 
@@ -276,31 +279,52 @@ def analytic_cylinder_volume_test(radius=0.02425, length=0.30, n=96):
 
 def zero_pressure_controls(cfg: dict):
     """Numerical control expectations; dynamics are run by Genesis adapter."""
-    g=cfg["gravity"]
+    g=cfg["gravity"]["gravity_m_s2"]
     return {
         "no_gravity": {"gravity_m_s2":[0,0,0], "pressure_Pa":0.0,
                        "expected":"lip displacement approximately zero; numerical drift only"},
-        "gravity_only": {"gravity_m_s2":g, "pressure_Pa":0.0,
+        "gravity_only": {"gravity_m_s2":list(g), "pressure_Pa":0.0,
                          "expected":"gravity sag is allowed; no source-free sustained eversion"},
     }
 
 
-def integrate_gas(cfg: dict, dt: float, steps: int):
-    """Frozen mass-flow closure: dm=rho_ambient*Q_free_air*dt; p_abs=mRT/Veff."""
+def integrate_gas(cfg: dict, dt: float, steps: int,
+                  V_mesh: float | Iterable[float] | Callable[[int], float] | None = None):
+    """Gas preview: dm=rho_ambient*Q(p_gauge)*dt; p_abs=mRT/V_eff(t).
+
+    V_mesh accepts a scalar, a steps+1 sequence, or a callable of step index.
+    If omitted, initial_volume_m3 is used. Stage 1 currently passes one static
+    divergence_volume value, not a time-varying Genesis mesh volume. Thus the
+    present result is constant_volume_preview_only / NOT physical; its pressure
+    curve is not claimable. Thomas pump curve is Q=max(0,16.5-11.25*p_bar)
+    L/min, where p_bar is gauge pressure in bar.
+    """
     gas=cfg["gas"]; ambient=gas["ambient_pressure_Pa"]; temp=gas["temperature_K"]
     rho=ambient/(gas["R_specific_J_kgK"]*temp)
     mass=rho*gas["initial_volume_m3"]
+    if V_mesh is None:
+        volume_at=lambda i: float(gas["initial_volume_m3"])
+    elif callable(V_mesh):
+        volume_at=V_mesh
+    elif np.isscalar(V_mesh):
+        volume_at=lambda i: float(V_mesh)
+    else:
+        volumes=np.asarray(list(V_mesh),dtype=float)
+        if volumes.shape != (steps+1,):
+            raise ValueError("V_mesh sequence must contain steps+1 volumes")
+        volume_at=lambda i: float(volumes[i])
     rows=[]
     for i in range(steps+1):
         t=i*dt
-        # Veff includes only the wetted membrane boundary and analytical root
-        # virtual closure disk; central liner hole is excluded.
-        Veff=gas["initial_volume_m3"]
+        Veff=float(volume_at(i))
+        if not math.isfinite(Veff) or Veff <= 0:
+            raise ValueError("V_mesh must be finite and positive")
         pabs=mass*gas["R_specific_J_kgK"]*temp/Veff
-        pg=max(0.0,pabs-ambient)
-        q_lmin=max(0.0,gas["pump_Q0_L_min"]-gas["pump_slope_L_min_bar"]*(pg/1e5))
+        pg=pabs-ambient
+        p_bar=pg/1e5
+        q_lmin=max(0.0,16.5-11.25*p_bar)
         q_m3s=q_lmin*1e-3/60.0
-        mdot=rho*q_m3s  # free-air basis; outlet-state density is sensitivity only
+        mdot=rho*q_m3s
         rows.append((t,pg,pabs,mdot,temp,Veff))
         if i<steps: mass += mdot*dt
     return rows
@@ -320,10 +344,18 @@ def load_openmodelica_csv(path: Path):
 
 def build_genesis_acceleration_callback(mesh: SurfaceMesh, remesh_faces: np.ndarray,
                                         mapping: ParticleMap, pressure_getter: Callable[[],float]):
-    """Genesis ForceFields.Custom callback returns acceleration for particle i_p."""
+    """Recompute pressure face area/normals from current Genesis pos each call.
+
+    pos is the current post-remesh particle-position array. The vertex-particle
+    index map extracts current remesh vertices. Reading mesh.vertices here
+    would be an initial-configuration approximation and is not done.
+    """
     def callback(pos, vel, t, i_p):
         p=float(pressure_getter())
-        acc=distribute_pressure_acceleration(mesh.vertices, remesh_faces, p, mapping)
+        current_particles=np.asarray(pos,dtype=float)
+        current_vertices=current_particles[mapping.vertex_particle_indices]
+        acc=distribute_pressure_acceleration(
+            current_vertices, remesh_faces, p, mapping, current_particles)
         if i_p < 0: return np.zeros(3)
         return acc[int(i_p)]
     return callback
@@ -335,8 +367,17 @@ def run_selfcheck(cfg: dict):
     controls=zero_pressure_controls(cfg)
     assert controls["no_gravity"]["pressure_Pa"] == 0
     assert controls["gravity_only"]["pressure_Pa"] == 0
+    gravity_vector=controls["gravity_only"]["gravity_m_s2"]
+    assert isinstance(gravity_vector,list) and len(gravity_vector)==3
     tests["zero_pressure_controls_defined"]=controls
     mesh=build_u_fold_surface(cfg)
+    tail=float(cfg["geometry"]["inner_tail_length_m"])
+    n_outer=max(3,int(len(mesh.path_s)*0.45))
+    n_lip=max(8,int(len(mesh.path_s)*0.10))
+    inner_x=mesh.path_s[n_outer+n_lip:]
+    actual_inner_tail=float(np.max(inner_x)-np.min(inner_x))
+    assert math.isclose(actual_inner_tail,tail,rel_tol=0.0,abs_tol=1e-9)
+    tests["inner_tail_length"]={"configured_m":tail,"actual_m":actual_inner_tail,"pass":True}
     closed_faces, closed_tags = close_volume_with_root_virtual_disk(mesh)
     v_mesh = divergence_volume(mesh.vertices, closed_faces)
     assert v_mesh > 0.0
@@ -359,6 +400,17 @@ def run_selfcheck(cfg: dict):
     _,force,_,normal=pressure_face_forces(tri,f,1000)
     assert np.dot(force[0],normal[0])>0
     tests["pressure_face_force_sign"]="positive p*A*n"
+    gas_preview=integrate_gas(cfg,1e-4,2,V_mesh=v_mesh)
+    assert len(gas_preview)==3 and all(row[5]>0 for row in gas_preview)
+    tests["gas_preview_contract"]={
+        "mode":"constant_volume_preview_only","status":"NOT physical",
+        "pressure_curve_claimable":False,
+        "V_mesh_input":"static divergence_volume; dynamic mesh volume not connected"
+    }
+    tests["pressure_callback_contract"]={
+        "area_normals":"recomputed from current pos on each callback",
+        "initial_configuration_approximation":False,"genesis_runtime":"PENDING_LOCAL"
+    }
     return tests
 
 
@@ -383,7 +435,12 @@ def main():
         result["gas_csv_path"]=str(args.gas_csv)
     else:
         result["gas_csv_status"]="PENDING_LOCAL: R71_gas_boundary.csv is not tracked in this branch"
-        result["gas_preview_rows"]=integrate_gas(cfg,args.dt,args.steps)[:3]
+        preview_mesh=build_u_fold_surface(cfg)
+        preview_faces,_=close_volume_with_root_virtual_disk(preview_mesh)
+        V_mesh=divergence_volume(preview_mesh.vertices,preview_faces)
+        result["gas_preview_mode"]="constant_volume_preview_only"
+        result["gas_preview_status"]="NOT physical; pressure curve not claimable (dynamic Genesis V_mesh/CSV not connected)"
+        result["gas_preview_rows"]=integrate_gas(cfg,args.dt,args.steps,V_mesh=V_mesh)[:3]
     result["genesis_runtime"]="PENDING_LOCAL: Genesis 1.6 scene/remesh/Custom callback integration not executed here"
     args.report.parent.mkdir(parents=True,exist_ok=True)
     args.report.write_text(json.dumps(result,indent=2,ensure_ascii=False),encoding="utf-8")

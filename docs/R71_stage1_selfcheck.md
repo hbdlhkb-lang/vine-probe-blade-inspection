@@ -13,15 +13,15 @@ Scope: repository-side static checks and tests that do not require the user's Wi
 | Check | Status | Evidence / command |
 |---|---|---|
 | Python syntax compile (`py_compile`) | PENDING_LOCAL (WorkBuddy reports PASS); CI_STATIC_PASS | WorkBuddy independently ran `python -m py_compile code/R71_pneumatic/genesis/r71_vine_stage1.py` successfully. GitHub Actions also compiled Stage 1 plus all four moved legacy scripts. This execution environment does not claim a local Windows run. |
-| Frozen geometry numbers preserved | STATIC_PASS | Config retains OD 50 mm, natural diameter 48.5 mm, R 24.25 mm, film 0.12 mm. Conflict explicitly recorded. |
+| Frozen geometry numbers preserved | STATIC_PASS | Config retains OD 50 mm, natural diameter 48.5 mm, R 24.25 mm, film 0.12 mm. Conflict explicitly recorded. |\n| Inner-tail axial span | STATIC_PASS (source selfcheck) | Final inner-tail path segment is asserted to span exactly `inner_tail_length_m=0.09 m`; it no longer spans the full 0.30 m outer wall. |
 | Tip topology | STATIC_PASS (source-level) | Single continuous full-circumference surface; U-fold lip face tag; no cap. Mesh closure/contact still PENDING_LOCAL. |
 | Pressure face tags | STATIC_PASS (source-level) | Tags 0/1/2: outer wall, U-fold lip, inner tail. Root fixed ring is not a pressure-face tag. |
 | Remesh mapping | STATIC_PASS (source-level) | Mapping API accepts post-remesh vertices/faces and rejects unmatched vertices. Genesis extraction bridge PENDING_LOCAL. |
 | Divergence-theorem cylinder unit test | CI_NUMPY_PASS; LOCAL_RETEST_REQUIRED | GitHub Actions executes the pure-NumPy analytic-cylinder test. It checks signed volume, outward side normals component-wise (both arrays N×2), zero axial normal component, and positive pressure traction on every side face. The 4554ee0 snapshot had an N×3 vs N×2 `einsum` broadcast bug; the current regression test guards dimensions and signs. WorkBuddy reproduced `py_compile PASS`; WorkBuddy's earlier `--selfcheck` failed at this assertion and must be rerun after this fix. |
 | Pressure sign and triangle load | STATIC_PASS (source-level) | `F=p A n`, equal one-third nodal distribution; Custom callback returns acceleration after division by particle mass. |
-| Gas equation / pump curve | STATIC_PASS (source-level) | Explicit gauge/absolute names, ambient free-air density, mass balance, isothermal state equation. Coupled OpenModelica CSV is PENDING_LOCAL. |
+| Gas equation / pump curve | PREVIEW_ONLY / NOT_CLAIMABLE | `integrate_gas(..., V_mesh=...)` accepts scalar, per-step sequence, or callable mesh volume; mass update uses ambient free-air density and Thomas pump curve with gauge bar. Current Stage 1 passes one static `divergence_volume` value only: `constant_volume_preview_only`, NOT physical, pressure curve not claimable. CSV remains PENDING_LOCAL. |
 | Zero pressure, no gravity | STATIC_PASS (criteria defined) | Expect lip displacement approximately zero (numerical drift baseline); dynamic Genesis run PENDING_LOCAL. |
-| Zero pressure, gravity | STATIC_PASS (criteria defined) | Gravity sag allowed; reject source-free sustained eversion; dynamic Genesis run PENDING_LOCAL. |
+| Zero pressure, gravity | STATIC_PASS (criteria defined) | Gravity vector is flat `[0, -9.81, 0]`; selfcheck asserts list type and length. Gravity sag allowed; dynamic Genesis run PENDING_LOCAL. |\n| Pressure callback configuration | SOURCE_LEVEL_FIX / RUNTIME_PENDING | Callback selects remesh vertices from current `pos` and recomputes triangle areas/normals every invocation. It does not use `mesh.vertices` as current state. Actual Genesis callback registration/runtime remains PENDING_LOCAL. |
 | Report flags | STATIC_PASS | `not_claimable`, `resolution_proxy`, `leakage_modeled=false`. |
 | Forbidden kinematic shortcut | STATIC_PASS (source-level) | New Stage 1 module does not call `set_verts_pos` or apply a prescribed extension trajectory. |
 | No blanket C-source ignore | STATIC_PASS | `.gitignore` uses targeted output/cache patterns; does not contain `*.c`. |
@@ -46,7 +46,7 @@ Then run the Genesis 1.6 adapter after confirming the installed API's post-remes
 6. Mesh/contact convergence over particle_size 1.5–2.5 mm, dt 1e-4–2e-4 s, substeps 5–10, iterations >=20.
 7. Tensile specimen calibration for E≈208 MPa; self-friction and wall friction bench measurement.
 
-## Regression bug record
+## Muse + Gemini review fixes\n\n- Inner-tail path now spans configured 0.09 m; outer wall remains 0.30 m.\n- Gravity-only vector now emits a flat three-element list and is asserted in selfcheck.\n- Gas integrator accepts scalar, per-step sequence, or callable `V_mesh`; current run passes a single static divergence volume only. Report labels it `constant_volume_preview_only`, NOT physical, and pressure curve not claimable. `gas_csv_status` remains PENDING_LOCAL; no CSV is generated.\n- Pressure callback uses post-remesh vertex-to-particle indices to extract current `pos` and recomputes face geometry each callback. Genesis runtime integration remains PENDING_LOCAL.\n\n## Regression bug record
 
 - **Fixed in this commit:** the reported `np.einsum` broadcast mismatch (`side_normals` N×3 versus `radial` N×2) in the `4554ee0` snapshot. The corrected check compares `side_normals[:, 1:]` with the y/z radial vectors, verifies exact matching N×2 shapes, checks every side-face normal points radially outward, checks the axial normal component is approximately zero, and checks positive pressure traction points outward.
 - **WorkBuddy retest command:** `python code/R71_pneumatic/genesis/r71_vine_stage1.py --selfcheck` (run from repository root in the Windows Genesis 1.6 venv). `python -m py_compile code/R71_pneumatic/genesis/r71_vine_stage1.py` was independently reported PASS by WorkBuddy; this remote environment does not replace that local result.
@@ -57,4 +57,4 @@ Then run the Genesis 1.6 adapter after confirming the installed API's post-remes
 - No sub-mm contact claim; particle size is a `resolution_proxy`.
 - No full-blade operation or experimental validation.
 - No claim that C10=50.3 MPa is equivalent to E=208 MPa without uniaxial calibration.
-- No claim that this commit completes or validates Genesis runtime coupling.
+- No claim that this commit completes or validates Genesis runtime coupling.\n- No claim that the constant-volume gas preview is physical or that its pressure curve is claimable.
