@@ -17,7 +17,7 @@
 | Genesis particle size | 2.5 mm | resolution_proxy; <= circumferential edge |
 | Expected remeshed particle count | 9,749 | local benchmark reference; actual count is reported |
 | stretch_compliance | 1e-12 | resolution_proxy calibration, not C10/D1 recovery |
-| dt | 5e-5 s | local stable-step observation; must be retested in formal runner |
+| scene dt / PBD substeps | 1e-4 s / 5 (PBD substep 2e-5 s) | aligned to user-local harness; must be retested |
 | Duration | 3.0 s | requested benchmark duration |
 | Areal mass density | 0.17 kg/m2 | Stage 1 target carried forward |
 
@@ -102,7 +102,7 @@ References:
 
 ## Explicit status
 
-This is a formal Stage 2 implementation candidate, not a successful physical simulation claim. The local 5e-5 s stability observation and 9,749-particle runtime reference are user-provided local benchmark results. This repository runner has not yet been executed in the user's Windows Genesis 1.6 environment. Triangle-level CCD remains deferred.
+This is a formal Stage 2 implementation candidate, not a successful physical simulation claim. The previous local 5e-5 s stability observation is superseded for this harness-alignment branch by the user's 1e-4 s / 5-substep baseline. This repository runner has not yet been executed in the user's Windows Genesis 1.6 environment. Triangle-level CCD remains deferred.
 
 
 ## Six-item disposition for the dispatch
@@ -113,3 +113,17 @@ This is a formal Stage 2 implementation candidate, not a successful physical sim
 4. **continuous eversion / diameter / tail recruitment — DEFERRED for acceptance:** the code now supplies dynamic face pressure, native Genesis particle self-contact, a measured lip coordinate, and OD/tail metrics, but it cannot promise monotonic eversion, constant OD, or tail recruitment before the Genesis 1.6 run passes. Triangle-level CCD is still deferred.
 5. **friction hypothesis — FIXED as scope, not as a new calibration:** mu_self remains the supplied 0.84 proxy; friction is not used as a tuning lever to conceal contact/topology failure.
 6. **open-source contact / force / sheath references — PARTIALLY FIXED:** Genesis native PBD particle collision and SOFA one-third triangle force distribution are used; RViMLab sheath topology informs the continuous U-fold. Full XPBD vertex-triangle / edge-edge CCD is deferred, and no LGPL source is copied.
+
+
+## 2026-12-18 harness-alignment correction (commit pending)
+
+The user's Windows Genesis 1.6 diagnostic run exposed physical divergence despite the previous code-level fixes. The six requested comparisons are dispositioned as follows:
+
+1. **Pressure faces — WORKS-AS-INTENDED, made explicit:** `close_for_audit` returns the membrane faces separately from the virtually closed audit surface. The pressure callback now receives only `membrane_faces`; the virtual annulus is never loaded. A runtime assertion checks that the pressure-face count equals the original membrane-face count.
+2. **Particle mass — FIXED:** the previous runner inferred a uniform mass from summed triangle area. The runner now reads Genesis' actual `cloth._particle_mass`, the per-particle mass calculated by `PBD2DEntity.sample()`. It also records the prior area-based estimate and their ratio for direct comparison. Genesis' cloth entity computes total mass as remeshed surface area times areal density and divides by particle count. See the Genesis source and cloth material documentation.
+3. **Gravity — WORKS-AS-INTENDED before; now explicitly aligned:** PBDOptions gravity already overrode the global default and was zero, so the previous PBD cloth was already configured weightless. To remove ambiguity and match the local harness, both `SimOptions.gravity` and `PBDOptions.gravity` are now explicitly `(0,0,0)`.
+4. **Air resistance — FIXED to harness:** changed from 0.001 to 0.0. Bending compliance remains 1e-5; bending iterations remain 10. Genesis documents air_resistance as a damping/air-drag parameter, so it is no longer active in this baseline.
+5. **Lip tracking — FIXED:** removed the moving radius-band + percentile detector. The runner identifies the distal initial lip ring by its axial tip coordinate once, freezes those particle IDs, and tracks the median current x of that same ring throughout the run.
+6. **Substeps — FIXED to harness:** changed the scene step to dt=1e-4 s and 5 substeps; the PBD solver interval is dt/substeps=2e-5 s. Gas and pressure state still update once per scene step, and no pressure/lip/diameter trajectory is prescribed.
+
+No gas law, axial control-volume definition, pressure limit reference, stretch compliance, particle size, geometry, or leakage assumption was changed. This correction aligns implementation inputs; it does not itself establish physical eversion.
