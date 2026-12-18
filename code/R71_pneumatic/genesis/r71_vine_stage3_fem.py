@@ -337,13 +337,13 @@ def contact_audit(rest_positions, current_positions, contact_distance_m, topolog
 
 def mapping_algorithm_selfcheck():
     """Deterministic tests for identity-first and optimal bijective mapping."""
-    source = np.array([[0.0, 0.0, 0.0], [0.001, 0.0, 0.0]], dtype=np.float64)
+    source = np.array([[0.0, 0.0, 0.0], [0.0008, 0.0, 0.0]], dtype=np.float64)
     # Both queries choose source[0] as their nearest neighbor, but same-index
     # correspondence is valid and must win without a nearest-neighbor tie failure.
-    near_tie = np.array([[0.0004, 0.0, 0.0], [0.0006, 0.0, 0.0]], dtype=np.float64)
+    near_tie = np.array([[0.0003, 0.0, 0.0], [0.00039, 0.0, 0.0]], dtype=np.float64)
     ids, err = _unique_spatial_map(source, near_tie, 0.0005, "mapping selfcheck identity")
     assert np.array_equal(ids, np.array([0, 1], dtype=np.int64))
-    assert math.isclose(err, 0.0004, rel_tol=0.0, abs_tol=1e-12)
+    assert math.isclose(err, 0.00041, rel_tol=0.0, abs_tol=1e-12)
 
     # If identity is outside the threshold, the global assignment must recover
     # the valid permutation and still enforce the same strict per-vertex limit.
