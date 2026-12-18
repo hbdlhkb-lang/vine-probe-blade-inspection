@@ -146,6 +146,10 @@ The v3 implementation update adds:
 5. **Pressure-field activation correction:** Genesis Custom force fields default inactive. The runner now explicitly activates the pressure field after scene build and fails closed if it is not active.
 6. **Acceptance gates:** OD <= 50.0 mm; at least 95% of lip increments nonnegative within the configured tolerance; tail span growth <= 0.5 mm; material recruitment balance within the stated tolerance; pressure sourced only from pump flow plus pV=mRT. Particle contact audit does not replace a required visual penetration review or triangle-level CCD.
 
+### Pressure-field activation audit
+
+The v3 source previously registered `gs.force_fields.Custom(pressure_accel)` but did not explicitly call `activate()`. Genesis documents force fields as inactive when created. Therefore the prior 1.5 s run must be repeated before treating its cloth motion as a pressure-loaded result. The current runner explicitly activates the Custom field after `scene.build()`, checks its active state, and records that state in the JSON report. This is a code-path correction, not proof that the new pressure-loaded run will pass.
+
 ### Important constitutive limitation
 
 **Genesis PBD.Cloth remains blocked for physical acceptance.** Its exposed membrane controls are edge stretch and bending compliance. They do not implement the frozen C10=50.3 MPa, D1=0 membrane constitutive law, nor a user-configurable triangle-area XPBD constraint. Raising edge-solver iterations can reduce numerical constraint residuals, but it cannot make the PBD cloth material equivalent to the specified hyperelastic membrane. The 64-iteration setting is therefore a convergence probe, not a claim that ballooning or material recruitment has been repaired.
