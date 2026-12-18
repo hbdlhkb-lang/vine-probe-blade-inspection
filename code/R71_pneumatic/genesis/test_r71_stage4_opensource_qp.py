@@ -36,6 +36,15 @@ class Stage4GasAndQPTests(unittest.TestCase):
         state = initial_gas_state(cfg.initial_volume_m3)
         self.assertLess(_time_to_onset(state.p_absolute_pa, state.volume_m3, cfg), 1.5)
 
+    def test_onset_crossing_includes_pressurization_mass(self):
+        cfg = SimulationConfig()
+        a_gas = gas_growth_area(cfg.radius_m, cfg.radius_m - 2*cfg.lip_radius_m)
+        state = initial_gas_state(cfg.initial_volume_m3)
+        nxt, dL, q_l_min, rate, phase = _advance_gas_and_growth(state, 1.0, a_gas, cfg)
+        self.assertGreater(dL, 0.0)
+        self.assertAlmostEqual(nxt.p_gauge_pa, cfg.onset_pressure_pa, delta=1e-6)
+        self.assertEqual(phase, "ONSET_AND_GROWTH")
+
     def test_steady_growth_closes_mass_and_volume_without_pressure_runaway(self):
         cfg = SimulationConfig()
         a_gas = gas_growth_area(cfg.radius_m, cfg.radius_m - 2*cfg.lip_radius_m)
