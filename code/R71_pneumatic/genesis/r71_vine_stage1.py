@@ -252,7 +252,7 @@ def analytic_cylinder_volume_test(radius=0.02425, length=0.30, n=96):
     area,normals,_=triangle_geometry(v,f)
     side_normals=normals[:2*n]
     radial=np.asarray(v)[np.asarray(f[:2*n])].mean(axis=1)[:,1:]
-    if np.mean(np.einsum("ij,ij->i",side_normals,radial)) <= 0:
+    if np.mean(np.einsum("ij,ij->i",side_normals[:,1:],radial)) <= 0:
         raise AssertionError("cylinder side normals are not outward")
     return {"volume_m3":measured,"analytic_m3":exact,"relative_error":abs(measured-exact)/exact,
             "outward_normal":True}
