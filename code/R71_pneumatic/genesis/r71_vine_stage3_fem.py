@@ -398,6 +398,20 @@ def map_current_to_stable(current_positions, previous_stable_positions, particle
     return stable, current_to_stable, max_d
 
 
+
+def validate_topology_mapping(current_raw_faces, current_to_stable, stable_reference_faces, label):
+    """Require current raw-index triangles to reproduce the frozen stable-ID adjacency."""
+    mapped = np.sort(np.asarray(current_to_stable,dtype=np.int64)[
+        np.asarray(current_raw_faces,dtype=np.int64)],axis=1)
+    expected = np.sort(np.asarray(stable_reference_faces,dtype=np.int64),axis=1)
+    if mapped.shape != expected.shape:
+        raise RuntimeError(f"{label}: triangle topology shape changed {mapped.shape} vs {expected.shape}")
+    order_m = np.lexsort((mapped[:,2],mapped[:,1],mapped[:,0]))
+    order_e = np.lexsort((expected[:,2],expected[:,1],expected[:,0]))
+    if not np.array_equal(mapped[order_m],expected[order_e]):
+        raise RuntimeError(f"{label}: mapped triangle adjacency differs from frozen material topology")
+    return True
+
 def install_ipc_surface_force_hook(uipc, force_state, cfg, hook_state, pin_root=True):
     """Attach native IPC nodal loads, remapping by live positions, never array order."""
     from genesis.engine.simulator import IPCCoupler
@@ -576,18 +590,25 @@ def run_zero_load_invariance_probe(cfg, steps=100):
             max(0.75*float(cfg["resolution"]["particle_size_mm"])/1000.0,1e-6),
             "zero-load initial material anchors")
         rest = raw0[stable_to_raw].copy()
+        zero_raw_faces = np.asarray(cloth.surface_triangles,dtype=np.int64)
+        zero_raw_to_stable = np.empty(len(raw0),dtype=np.int64)
+        zero_raw_to_stable[stable_to_raw] = np.arange(len(raw0),dtype=np.int64)
+        zero_stable_faces = zero_raw_to_stable[zero_raw_faces]
+        validate_topology_mapping(zero_raw_faces,zero_raw_to_stable,zero_stable_faces,"zero-load initial topology")
         lip_ids = identify_initial_lip_indices(rest,cfg)
         stable_previous = rest.copy()
         particle_size = float(cfg["resolution"]["particle_size_mm"])/1000.0
         max_all = max_lip = max_map_error = 0.0
         for _ in range(int(steps)):
             raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
-            stable,_,err = map_current_to_stable(raw,stable_previous,particle_size)
+            stable,raw_to_stable,err = map_current_to_stable(raw,stable_previous,particle_size)
+            validate_topology_mapping(zero_raw_faces,raw_to_stable,zero_stable_faces,"zero-load topology mapping")
             state["source_positions"] = raw.copy()
             state["forces"] = np.zeros((len(raw),3),dtype=np.float64)
             scene.step()
             after_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
-            after,_,err2 = map_current_to_stable(after_raw,stable,particle_size)
+            after,after_raw_to_stable,err2 = map_current_to_stable(after_raw,stable,particle_size)
+            validate_topology_mapping(zero_raw_faces,after_raw_to_stable,zero_stable_faces,"zero-load post-step topology mapping")
             disp = np.linalg.norm(after-rest,axis=1)
             max_all=max(max_all,float(np.max(disp))*1000.0)
             max_lip=max(max_lip,float(np.max(disp[lip_ids]))*1000.0)
@@ -661,6 +682,7 @@ def run_genesis(cfg, args):
     raw_to_stable[stable_to_raw] = np.arange(len(raw_rest),dtype=np.int64)
     rest = raw_rest[stable_to_raw].copy()
     faces = raw_to_stable[faces_raw]
+    validate_topology_mapping(faces_raw,raw_to_stable,np.asarray(initial_mesh.faces,dtype=np.int64),"initial Genesis-to-rest topology")
     if not hook_state["animator_registered"]:
         raise RuntimeError("Native libuipc pressure animator was not registered")
     (root_idx,_),_ = boundary_rings_for_audit(rest,cfg)
@@ -716,6 +738,7 @@ def run_genesis(cfg, args):
             if step>0:
                 current_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
                 current,raw_to_stable,mapping_error = map_current_to_stable(current_raw,stable_reference_positions,particle_size)
+                validate_topology_mapping(faces_raw,raw_to_stable,faces,"per-step Genesis material topology")
                 nodal_stable = pressure_nodal_forces(current,membrane_faces,pressure_pa,s1)
                 if pressure_pa == 0.0 and np.count_nonzero(nodal_stable) != 0:
                     raise RuntimeError("Zero gauge pressure produced nonzero membrane nodal force")
@@ -728,6 +751,7 @@ def run_genesis(cfg, args):
                     raise RuntimeError("Native IPC external-force Animator did not execute during scene.step")
             current_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
             current,raw_to_stable,mapping_error = map_current_to_stable(current_raw,stable_reference_positions,particle_size)
+            validate_topology_mapping(faces_raw,raw_to_stable,faces,"per-step Genesis audit topology")
             hook_state["last_material_mapping_max_error_m"] = mapping_error
             lip_x = find_lip_x(current,lip_indices)
             increment = lip_x-previous_lip if step else 0.0
