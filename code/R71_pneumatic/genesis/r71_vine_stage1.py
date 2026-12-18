@@ -321,8 +321,15 @@ def run_selfcheck(cfg: dict):
     assert controls["gravity_only"]["pressure_Pa"] == 0
     tests["zero_pressure_controls_defined"]=controls
     mesh=build_u_fold_surface(cfg)
+    closed_faces, closed_tags = close_volume_with_root_virtual_disk(mesh)
+    v_mesh = divergence_volume(mesh.vertices, closed_faces)
+    assert v_mesh > 0.0
+    assert np.all(closed_tags[-2*len(mesh.theta):] == 3)
     assert len(mesh.vertices)==len(mesh.path_s)*len(mesh.theta)
     assert set(np.unique(mesh.face_tags))=={0,1,2}
+    tests["u_fold_V_mesh"]={"volume_m3":v_mesh,
+        "root_virtual_closure_faces":int(np.sum(closed_tags==3)),
+        "root_virtual_closure_force":False}
     tests["continuous_full_circle_U_fold_mesh"]={
         "vertices":int(len(mesh.vertices)),"triangles":int(len(mesh.faces)),
         "face_tags":{"pressurized_outer_inner":0,"pressurized_inner_fold":1,"tail_inner":2},
