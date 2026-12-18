@@ -27,7 +27,7 @@ The runner does not prescribe p(t), lip_x(t), diameter(t), or a growth velocity.
 
 Genesis PBD's native collision pass uses spatial hashing and particle-particle separation. Its collision predicate excludes pairs whose rest distance is not greater than the particle diameter; this is the solver's topology-neighbour filter. The Stage 2 runner enables this native path through one PBD Cloth entity, a particle size no greater than the circumferential mesh edge, a tight hash-grid domain, and a 5e-5 s step.
 
-The runner adds a fail-closed audit of nonlocal particle pairs. If an unresolved nonlocal pair remains inside the particle contact distance at an audit point, the run stops instead of allowing a known particle-contact failure to be reported as successful eversion.
+The runner explicitly activates the Genesis Custom pressure force field after scene build; Genesis force fields are inactive by default. It adds a fail-closed audit of nonlocal particle pairs. If an unresolved nonlocal pair remains inside the particle contact distance at an audit point, the run stops instead of allowing a known particle-contact failure to be reported as successful eversion.
 
 Important limitation: Genesis native PBD particle collision is not vertex-triangle / edge-edge continuous collision detection. Triangle-level CCD and a full XPBD contact projection are explicitly DEFERRED. Therefore this version does not claim guaranteed elimination of every triangle intersection. A positive particle-contact audit is necessary but not sufficient for a no-self-intersection claim.
 
@@ -63,7 +63,7 @@ Optional GPU run:
 
     python code/R71_pneumatic/genesis/r71_vine_stage2.py --gpu
 
-The default run is 3.0 s at dt=5e-5 s (60,000 solver steps). Output report and CSV are local runtime artifacts; they are not committed by the runner.
+The default run is 3.0 s at dt=1e-4 s with 5 PBD substeps per scene step (solver dt=2e-5 s). Output report and CSV are local runtime artifacts; they are not committed by the runner.
 
 ## Acceptance gates for local review
 
@@ -127,3 +127,37 @@ The user's Windows Genesis 1.6 diagnostic run exposed physical divergence despit
 6. **Substeps — FIXED to harness:** changed the scene step to dt=1e-4 s and 5 substeps; the PBD solver interval is dt/substeps=2e-5 s. Gas and pressure state still update once per scene step, and no pressure/lip/diameter trajectory is prescribed.
 
 No gas law, axial control-volume definition, pressure limit reference, stretch compliance, particle size, geometry, or leakage assumption was changed. This correction aligns implementation inputs; it does not itself establish physical eversion.
+
+
+## 2026-12-18 v3 failure-driven audit update
+
+The user's 1.5 s local Genesis 1.6 run is classified **FAIL**, not successful eversion:
+- OD rose from 48.43 mm to 52.21 mm (maximum 52.69 mm).
+- The lip advanced only 5.98 mm net, with 6,954 negative increments in 15,000 steps.
+- Inner-tail axial span increased from 86.42 mm to 177.86 mm.
+- Gas/pump bookkeeping remained consistent with the configured pump curve and axial control volume.
+- Contact audit still reported 393 residual pairs; minimum nonlocal distance was 2.469 mm.
+
+The v3 implementation update adds:
+1. **Pressure-face decomposition:** each pressure audit reports triangle area, sum(Fx), and sum(Fradial) separately for outer wall, lip and inner tail. The virtual root annulus is explicitly reported with zero pressure force. Initial gas-side sign checks require outer radial force outward, lip resultant forward, and inner-tail radial force inward.
+2. **Material-region tracking:** remeshed particles are mapped once to the initial Stage-1 mesh to freeze outer/lip/inner-tail material tags. The lip coordinate uses at least 20 fixed initial candidates and a median. Tail axial span is measured from the same frozen inner-tail material particles, not a moving spatial mask.
+3. **Recruitment audit:** CSV records outer advance, inner-tail shortening and their mismatch. The acceptance gate allows at most 0.5 mm growth in tail span; recruitment mismatch tolerance is max(1.0 mm, 25% of the larger displacement).
+4. **Numerical convergence probe:** stretch iterations are increased to 64 while the scene dt, five PBD substeps, bending compliance, stretch compliance, geometry, membrane density, gas law and pump curve remain unchanged. This is a solver-convergence experiment only.
+5. **Pressure-field activation correction:** Genesis Custom force fields default inactive. The runner now explicitly activates the pressure field after scene build and fails closed if it is not active.
+6. **Acceptance gates:** OD <= 50.0 mm; at least 95% of lip increments nonnegative within the configured tolerance; tail span growth <= 0.5 mm; material recruitment balance within the stated tolerance; pressure sourced only from pump flow plus pV=mRT. Particle contact audit does not replace a required visual penetration review or triangle-level CCD.
+
+### Important constitutive limitation
+
+**Genesis PBD.Cloth remains blocked for physical acceptance.** Its exposed membrane controls are edge stretch and bending compliance. They do not implement the frozen C10=50.3 MPa, D1=0 membrane constitutive law, nor a user-configurable triangle-area XPBD constraint. Raising edge-solver iterations can reduce numerical constraint residuals, but it cannot make the PBD cloth material equivalent to the specified hyperelastic membrane. The 64-iteration setting is therefore a convergence probe, not a claim that ballooning or material recruitment has been repaired.
+
+### Minimum viable physical replacement if the PBD probe fails
+
+Use a genuine implicit membrane FEM route (SOFA or equivalent):
+- preserve the same open U-fold surface, material regions, root constraint and non-capped tip;
+- use a membrane/shell constitutive model calibrated to the frozen C10/D1/thickness/density inputs;
+- apply pressure as current-triangle surface traction, with no virtual root closure load;
+- integrate with an implicit time integrator and sparse nonlinear solve;
+- use triangle-level self-contact/CCD or a documented contact method, and retain the same gas-state coupling and acceptance CSV.
+This is a solver replacement, not an animation or prescribed-trajectory workaround. A Genesis PBD-only path cannot honestly satisfy the C10/D1 constitutive requirement through compliance tuning alone.
+
+The runtime JSON continues to preserve `not_claimable`, `resolution_proxy`, `leakage_modeled=false`, and `gas_csv_status=PENDING_LOCAL`. Local Genesis 1.6 physical acceptance remains pending.
