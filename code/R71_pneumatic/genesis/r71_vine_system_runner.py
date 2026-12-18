@@ -75,7 +75,14 @@ def build_scene(gs, args, verts0, faces0, obstacles):
     tmp_obj = os.path.join(args.out, "vine_mesh.obj")
     mesh = trimesh.Trimesh(vertices=np.asarray(verts0, float),
                            faces=np.asarray(faces0, int), process=False)
-    mesh.export(tmp_obj)
+    # 顶点色写进 OBJ，Genesis 动态网格据此取藤蔓膜的银/暖白色，而不是默认蓝。
+    vc = np.zeros((len(verts0), 4), dtype=np.uint8)
+    vc[:, :3] = (230, 214, 170)   # 暖银白膜色
+    vc[:, 3] = 255
+    mesh.visual.vertex_colors = vc
+    obj_str = trimesh.exchange.obj.export_obj(mesh, include_color=True)
+    with open(tmp_obj, "w", encoding="utf-8") as fh:
+        fh.write(obj_str)
     vine_s = gs.surfaces.DiffuseSurface(color=(0.93, 0.72, 0.18), roughness=0.75,
                                         double_sided=True)
     vine = scene.add_entity(
@@ -98,8 +105,12 @@ def build_scene(gs, args, verts0, faces0, obstacles):
                                lookat=(0.60, 0.0, 0.0), fov=70)
     cam_over = scene.add_camera(res=(480, 320), pos=(1.2, 0.55, 0.75),
                                 lookat=(0.9, 0.0, 0.0), fov=60)
+    # 侧视展示相机：跟随尖端，从外上方斜看一段圆管本体 + 前端圆口。
+    # 只用于展示“圆管伸出”的形态，不参与尖端成像任务（module 2）。
+    cam_side = scene.add_camera(res=(640, 480), pos=(0.0, 0.16, 0.14),
+                                lookat=(0.3, 0.0, 0.0), fov=55)
     scene.build()
-    return scene, vine, spool, cam_tip, cam_over
+    return scene, vine, spool, cam_tip, cam_over, cam_side
 
 
 def main():
@@ -117,7 +128,7 @@ def main():
     nodes = V.initial_centerline()
     gas = V.GasState(V.V0 * V.P_ATM / (V.R_AIR * V.T_GAS), V.V0, V.P_ATM)
     verts0, faces0 = V.build_vine_mesh(nodes, grown_x=V.L_INITIAL)
-    scene, vine, spool, cam_tip, cam_over = build_scene(gs, args, verts0, faces0, obstacles)
+    scene, vine, spool, cam_tip, cam_over, cam_side = build_scene(gs, args, verts0, faces0, obstacles)
 
     from PIL import Image
     frames_dir = os.path.join(args.out, "frames")
@@ -144,6 +155,13 @@ def main():
         cam_look = lip + 0.060 * tang
         cam_tip.set_pose(pos=tuple(float(v) for v in cam_in),
                          lookat=tuple(float(v) for v in cam_look))
+        # 侧视展示相机：从尖端侧上方斜看管体，圆口与圆柱壁都进入画面。
+        # 位置由求解出的尖端 + 切线给出，随生长前移，不是预设轨迹。
+        side_pos = tip3 = nodes[-1]
+        side_pos = np.asarray(tip3) + np.array([0.05, 0.115, 0.175])
+        side_look = np.asarray(tip3) - 0.16 * tang
+        cam_side.set_pose(pos=tuple(float(v) for v in side_pos),
+                          lookat=tuple(float(v) for v in side_look))
         if step > int(0.8 * n_steps):
             retract += 0.5 * args.dt
             ang = retract * 4.0
@@ -158,6 +176,9 @@ def main():
                 rgbo = cam_over.render(rgb=True)[0]
                 Image.fromarray((rgbo * 255).astype(np.uint8)).save(
                     os.path.join(frames_dir, f"over_{step:04d}.png"))
+            rgbs = cam_side.render(rgb=True)[0]
+            Image.fromarray((rgbs * 255).astype(np.uint8)).save(
+                os.path.join(frames_dir, f"side_{step:04d}.png"))
         chain_len = float(np.sum(np.linalg.norm(np.diff(nodes, axis=0), axis=1)))
         rows.append({
             "step": step, "time_s": round(t, 4),
@@ -188,6 +209,11 @@ def main():
         "final_length_m": grown_x, "final_tip_x_mm": float(nodes[-1, 0]) * 1000,
         "qp_all_ok": all(r["qp_ok"] for r in rows),
         "frames": len([f for f in os.listdir(frames_dir) if f.startswith("tip_")]),
+        "side_frames": len([f for f in os.listdir(frames_dir) if f.startswith("side_")]),
+        "tube_radius_m": V.R_OUT,
+        "tube_inner_radius_m": V.R_IN,
+        "tube_axial_rings": V.N_PATH,
+        "tube_radial_segments": V.NR,
         "wall_seconds": round(time.time() - t0, 1),
         "obstacles": obstacles,
     }
