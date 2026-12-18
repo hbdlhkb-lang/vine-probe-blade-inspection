@@ -615,10 +615,12 @@ def run_genesis(cfg, args):
     completed_steps = int(min(steps, step))
     lip_nonnegative_fraction = nonnegative_lip_steps/max(1, completed_steps)
     od_values = [float(x["outer_OD_mm"]) for x in audit_history if x.get("outer_OD_mm") is not None]
+    od_min_mm = min(od_values+[float(final_metrics["outer_OD_mm"])])
     od_max_mm = max(od_values+[float(final_metrics["outer_OD_mm"])])
     tail_max_mm = max([float(x["inner_tail_axial_span_mm"]) for x in audit_history]+[final_tail_span_mm])
     tail_growth_tolerance_mm = float(cfg["acceptance"]["tail_span_growth_tolerance_mm"])
-    od_gate = od_max_mm <= float(cfg["acceptance"]["outer_OD_max_mm"])
+    od_gate = (od_min_mm >= float(cfg["acceptance"]["outer_OD_min_mm"])
+               and od_max_mm <= float(cfg["acceptance"]["outer_OD_max_mm"]))
     lip_gate = lip_nonnegative_fraction >= float(cfg["acceptance"]["lip_nonnegative_fraction_min"])
     tail_gate = tail_max_mm <= initial_tail_span_mm+tail_growth_tolerance_mm
     recruitment_gate = recruitment_mismatch_mm <= max(
@@ -631,8 +633,11 @@ def run_genesis(cfg, args):
     contact_gate = ("BLOCKED_UNRESOLVED_PARTICLE_PAIRS" if contact_pairs not in (0,None)
                     else "PENDING_LOCAL_VISUAL_PENETRATION_REVIEW")
     acceptance = {
-        "outer_OD_no_ballooning": {"pass": bool(od_gate), "max_OD_mm": od_max_mm,
-            "limit_mm": float(cfg["acceptance"]["outer_OD_max_mm"])},
+        "outer_OD_band_no_ballooning": {"pass": bool(od_gate),
+            "min_OD_mm": od_min_mm, "max_OD_mm": od_max_mm,
+            "allowed_band_mm": [float(cfg["acceptance"]["outer_OD_min_mm"]),
+                                float(cfg["acceptance"]["outer_OD_max_mm"])],
+            "lower_bound_measurement_tolerance_mm": float(cfg["acceptance"]["outer_OD_min_tolerance_below_nominal_mm"])},
         "lip_nonnegative_fraction": {"pass": bool(lip_gate), "fraction": lip_nonnegative_fraction,
             "minimum": float(cfg["acceptance"]["lip_nonnegative_fraction_min"]),
             "negative_steps": negative_lip_steps, "nonnegative_steps": nonnegative_lip_steps},
