@@ -43,6 +43,15 @@ with `Q_free_air=max(0,16.5-11.25*p_bar) L/min`, where
 The code deliberately requires the caller to supply `A_gas`; its physical
 control-volume value remains to be confirmed from the adopted gas boundary.
 
+**Important coupling caveat:** do not update pressure by using the same
+`dV=A_gas*dL` volume increment and the growth-rate equation simultaneously.
+With free-air mass inflow `dm/dt=rho_ambient*Q_free_air`, that substitution
+makes the ideal-gas pressure derivative cancel identically. The growth law is
+therefore a pressure-to-growth boundary; pressure must come from an independent
+pneumatic plenum/reservoir model, measured pressure, or validated gas solver.
+`gas_mass_update` accordingly accepts an independently computed
+`volume_new_m3` rather than silently closing this loop.
+
 ## Contact and bending status
 
 Frozen geometric contact references are leaf lower wall
