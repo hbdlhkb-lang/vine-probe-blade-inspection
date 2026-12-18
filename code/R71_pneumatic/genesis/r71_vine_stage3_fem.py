@@ -329,6 +329,8 @@ def selfcheck(cfg):
     assert min(len(outer_ids), len(lip_ids_material), len(tail_ids)) >= 20
     pressure_audit = pressure_force_decomposition(mesh.vertices, mesh.faces, face_tags, 1000.0, s1)
     assert all(pressure_audit["gas_side_direction_check"].values()), pressure_audit
+    zero_nodal = pressure_nodal_forces(mesh.vertices,mesh.faces,0.0,s1)
+    assert np.count_nonzero(zero_nodal) == 0, "p=0 must produce an exactly zero nodal-force array"
     v0 = float(cfg["gas"]["V0_m3"])
     rho_air = float(cfg["gas"]["ambient_pressure_Pa"])/(
         float(cfg["gas"]["R_specific_J_kgK"])*float(cfg["gas"]["temperature_K"]))
@@ -510,7 +512,13 @@ def run_ipc_force_probe(cfg):
         finally:
             restore()
         before = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
-        state["forces"] = np.tile(np.array([[0.0,0.0,1e-3]],dtype=np.float64),(len(before),1))
+        s1_probe = load_stage1()
+        probe_pressure_pa = 15.0
+        probe_nodal = pressure_nodal_forces(probe_v,probe_f,probe_pressure_pa,s1_probe)
+        if not np.all(probe_nodal[:,2] > 0.0) or np.any(probe_nodal[:,:2] != 0.0):
+            raise RuntimeError("Synthetic triangle p*A*n probe did not produce a +Z nodal load")
+        state["forces"] = probe_nodal.copy()
+        state["source_positions"] = before.copy()
         scene.step()
         after = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
         dz = float(np.mean(after[:,2]-before[:,2]))
