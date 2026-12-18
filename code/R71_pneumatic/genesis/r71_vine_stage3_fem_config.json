@@ -73,7 +73,8 @@
     "flow_basis": "free_air",
     "frozen_working_pressure_Pa": 13790,
     "control_volume": "V0 + A_cross*(lip_x-lip_x0)",
-    "A_cross": "pi*R^2",
+    "A_cross": "pi*(R^2-r_inner_tail^2)",
+    "A_cross_derivation": "R=natural_radius_m; r_inner_tail=R-2*lip_radius_m; annular pressure-work consistency",
     "mass_update": "dm=rho_ambient*Q_free_air*dt",
     "state_equation": "p_absolute=m*R*T/V",
     "divergence_volume_role": "audit_only_never_pressure_feedback"
