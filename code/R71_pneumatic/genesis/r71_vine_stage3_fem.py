@@ -29,6 +29,29 @@ def load_stage1():
 def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
+def resolve_contact_d_hat(cfg):
+    """Derive IPC barrier activation distance from film thickness.
+
+    This is a numerical contact-envelope resolution proxy, not a new
+    physical/material parameter and not the shell's physical thickness.
+    """
+    spec = cfg["contact"]["contact_d_hat"]
+    ratio = float(spec["thickness_ratio"])
+    lo, hi = (float(x) for x in spec.get("allowed_ratio_range", [0.2, 0.5]))
+    if not (0.2 <= lo <= ratio <= hi <= 0.5):
+        raise ValueError(
+            f"contact_d_hat thickness ratio must remain within 0.2-0.5; "
+            f"got ratio={ratio}, configured range=({lo}, {hi})"
+        )
+    film_h = float(cfg["geometry"]["film_thickness_m"])
+    if not math.isclose(film_h, float(cfg["material"]["thickness_m"]), rel_tol=0.0, abs_tol=1e-12):
+        raise ValueError("geometry.film_thickness_m and material.thickness_m must agree")
+    d_hat = ratio * film_h
+    if not math.isfinite(d_hat) or d_hat <= 0.0:
+        raise ValueError(f"Derived contact_d_hat is invalid: {d_hat}")
+    return d_hat
+
+
 def make_stage1_config(cfg):
     base = load_stage1().load_config()
     base["geometry"].update(cfg["geometry"])
@@ -354,6 +377,7 @@ def selfcheck(cfg):
         "pressure_face_decomposition_at_1kPa": pressure_audit,
         "virtual_root_pressure_force_N": 0.0,
         "divergence_volume_role": "audit_only_never_pressure_feedback",
+        "contact_d_hat_m": resolve_contact_d_hat(cfg),
         "tip_open_no_cap": True,
         "runtime_force_probe": force_probe,
         "zero_load_100_step_invariance": zero_probe,
@@ -512,7 +536,7 @@ def run_ipc_force_probe(cfg):
             sim = gs.options.SimOptions(dt=1e-4,substeps=1,gravity=(0.0,0.0,0.0))
             fem = gs.options.FEMOptions(dt=1e-4,damping=0.0,use_implicit_solver=False)
             scene = gs.Scene(sim_options=sim,fem_options=fem,
-                             coupler_options=gs.options.IPCCouplerOptions(),show_viewer=False)
+                             coupler_options=gs.options.IPCCouplerOptions(contact_d_hat=resolve_contact_d_hat(cfg)),show_viewer=False)
             cloth = scene.add_entity(
                 material=gs.materials.FEM.Cloth(
                     E=float(cfg["material"]["E_Genesis_Pa"]),
@@ -647,7 +671,8 @@ def run_genesis(cfg, args):
     gs.init(backend=gs.gpu,logging_level="warning")
     sim_options = gs.options.SimOptions(dt=dt,substeps=substeps,gravity=(0.0,0.0,0.0))
     fem_options = gs.options.FEMOptions(dt=solver_dt,damping=float(cfg["fem"]["damping"]),use_implicit_solver=False)
-    coupler_options = gs.options.IPCCouplerOptions()
+    contact_d_hat_m = resolve_contact_d_hat(cfg)
+    coupler_options = gs.options.IPCCouplerOptions(contact_d_hat=contact_d_hat_m)
     scene = gs.Scene(sim_options=sim_options,fem_options=fem_options,
                      coupler_options=coupler_options,show_viewer=False)
 
@@ -717,7 +742,7 @@ def run_genesis(cfg, args):
     last_pressure_audit = pressure_force_decomposition(rest,membrane_faces,face_tags,pressure_pa,s1)
     negative_lip_steps = 0
     nonnegative_lip_steps = 0
-    pressure_limit_exceeded = False
+    pressure_limit_exceeded = False\n    pressure_reached_working = False
     audit_history = [{"time_s":0.0,**last_metrics}]
     csv_path = Path(args.csv)
     csv_path.parent.mkdir(parents=True,exist_ok=True)
@@ -926,7 +951,11 @@ def run_genesis(cfg, args):
         "pressure_face_decomposition_initial_1kPa":initial_pressure_audit,
         "pressure_face_decomposition_final":final_pressure_audit,
         "virtual_root_annulus":{"area_m2":virtual_root_area_m2,"pressure_force_N":0.0},
-        "contact":{"contact_audit":last_contact,"ipc_coupler":"enabled","visual_review_required":True},
+        "contact":{"contact_audit":last_contact,"ipc_coupler":"enabled",
+            "contact_d_hat_m":contact_d_hat_m,
+            "contact_d_hat_film_thickness_ratio":float(cfg["contact"]["contact_d_hat"]["thickness_ratio"]),
+            "contact_d_hat_classification":"resolution_proxy_not_physical_parameter",
+            "visual_review_required":True},
         "acceptance":acceptance,"acceptance_numeric_gates_pass":bool(all(all_gates)),
         "files":{"gas_contact_csv":str(csv_path),"initial_mesh_obj":str(obj_path)},
         "runtime_acceptance":"NOT_CLAIMABLE: local Genesis 1.6 GPU/IPC run and visual contact review required",
