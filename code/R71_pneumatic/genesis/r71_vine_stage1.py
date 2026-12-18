@@ -73,9 +73,8 @@ def build_u_fold_surface(cfg: dict) -> SurfaceMesh:
         raise ValueError("n_path too small for outer/lip/inner segments")
     x_outer = np.linspace(0.0, L, n_outer, endpoint=False)
     r_outer = np.full_like(x_outer, R)
-    phi = np.linspace(-math.pi / 2, math.pi / 2, n_lip, endpoint=False)
-    # A smooth semicircular return. Radial offset is 2*rlip; this is recorded
-    # because it is not automatically consistent with nominal film thickness.
+    phi = np.linspace(math.pi / 2, -math.pi / 2, n_lip, endpoint=False)
+    # Start at the outer wall (L,R), turn around the distal lip, end at inner wall.
     x_lip = L + rlip * np.cos(phi)
     r_lip = R - rlip + rlip * np.sin(phi)
     x_inner = np.linspace(L, 0.0, n_inner)
@@ -110,6 +109,27 @@ def build_u_fold_surface(cfg: dict) -> SurfaceMesh:
                        np.asarray(x), theta)
 
 
+def close_volume_with_root_virtual_disk(mesh: SurfaceMesh):
+    """Add a mathematical root annulus to close V_mesh; it receives no force."""
+    ntheta, npath = len(mesh.theta), len(mesh.path_s)
+    faces = mesh.faces.tolist()
+    tags = mesh.face_tags.tolist()
+    for j in range(ntheta):
+        jn = (j + 1) % ntheta
+        outer, outer_n = j, jn
+        inner, inner_n = (npath - 1) * ntheta + j, (npath - 1) * ntheta + jn
+        faces.extend(((outer, inner, inner_n), (outer, inner_n, outer_n)))
+        tags.extend((3, 3))
+    f = np.asarray(faces, dtype=np.int64)
+    tag = np.asarray(tags, dtype=np.int8)
+    signed = divergence_volume(mesh.vertices, f)
+    if abs(signed) < 1e-12:
+        raise ValueError("U-fold control volume is open or degenerate")
+    if signed < 0:
+        f[:, [1, 2]] = f[:, [2, 1]]
+    return f, tag
+
+
 def triangle_geometry(vertices: np.ndarray, faces: np.ndarray):
     tri = vertices[faces]
     cross = np.cross(tri[:,1]-tri[:,0], tri[:,2]-tri[:,0])
@@ -136,12 +156,15 @@ def orient_closed_surface(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray
     return out
 
 
-def pressure_face_forces(vertices: np.ndarray, faces: np.ndarray, pressure_pa: float):
-    """Consistent lumped triangle load: each vertex gets p*A*n/3."""
+def pressure_face_forces(vertices: np.ndarray, faces: np.ndarray, pressure_pa: float,
+                          face_tags: np.ndarray | None = None):
+    """F=p*A*n on wetted triangles only; virtual root closure (tag 3) is force-free."""
     if pressure_pa < 0 or not math.isfinite(pressure_pa):
         raise ValueError("pressure must be finite non-negative gauge Pa")
     area, normals, _ = triangle_geometry(vertices, faces)
-    tri_force = pressure_pa * area[:,None] * normals
+    wetted = np.ones(len(faces), dtype=bool) if face_tags is None else np.isin(face_tags, [0, 1, 2])
+    tri_force = np.zeros((len(faces), 3), dtype=np.float64)
+    tri_force[wetted] = pressure_pa * area[wetted, None] * normals[wetted]
     nodal = np.zeros_like(vertices, dtype=np.float64)
     for k in range(3):
         np.add.at(nodal, faces[:,k], tri_force / 3.0)
