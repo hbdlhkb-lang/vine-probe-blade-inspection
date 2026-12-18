@@ -356,15 +356,6 @@ def selfcheck(cfg):
         "pass": force_probe.get("status") == "PASS",
     }
 
-def pressure_acceleration(current_positions, faces, pressure_pa, particle_mass_kg, s1):
-    """Current-face p*A*n; each triangle contribution is shared equally by 3 nodes."""
-    areas, normals, _ = s1.triangle_geometry(current_positions, faces)
-    tri_force = pressure_pa * areas[:, None] * normals
-    nodal = np.zeros_like(current_positions, dtype=np.float64)
-    for corner in range(3):
-        np.add.at(nodal, faces[:, corner], tri_force/3.0)
-    return nodal / particle_mass_kg
-
 def pressure_nodal_forces(current_positions, faces, pressure_pa, s1):
     """Consistent triangle traction: each p*A*n contribution is shared by its 3 vertices (N)."""
     areas, normals, _ = s1.triangle_geometry(current_positions, faces)
@@ -675,7 +666,7 @@ def run_genesis(cfg, args):
         float(cfg["acceptance"]["recruitment_relative_tolerance"])*max(abs(outer_advance),abs(tail_shortening),1e-9))
     contact_pairs = last_contact.get("unresolved_nonlocal_pairs")
     contact_gate = contact_pairs==0
-    force_gate = bool(hook_state["animator_registered"] and hook_state.get("animator_calls",0)>0 and hook_state.get("last_force_norm_N",0.0)>=0.0)
+    force_gate = bool(hook_state["animator_registered"] and hook_state.get("animator_calls",0)>0 and hook_state.get("last_force_norm_N",0.0)>0.0)
     pressure_gate = (cfg["gas"]["state_equation"]=="p_absolute=m*R*T/V" and
         cfg["gas"]["divergence_volume_role"]=="audit_only_never_pressure_feedback")
     coupler = None
