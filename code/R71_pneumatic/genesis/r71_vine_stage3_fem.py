@@ -436,6 +436,10 @@ def selfcheck(cfg):
         "material_region_vertex_counts": {"outer": int(len(outer_ids)),
             "lip": int(len(lip_ids_material)), "inner_tail": int(len(tail_ids))},
         "pressure_face_decomposition_at_1kPa": pressure_audit,
+        "gas_annular_cross_section":{"area_m2":annular_area,
+            "lip_projected_area_m2":lip_projected_area,
+            "lip_projected_to_annular_ratio":projected_area_ratio,
+            "pass":True},
         "virtual_root_pressure_force_N": 0.0,
         "divergence_volume_role": "audit_only_never_pressure_feedback",
         "contact_d_hat_m": resolve_contact_d_hat(cfg),
@@ -553,7 +557,7 @@ def estimate_shell_energy(rest_positions, current_positions, faces, cfg, hinge_t
             "energy_model": "Green_strain_membrane_plus_dihedral_hinge_proxy_not_native_IPC_shell_energy"}
 
 
-def _unique_spatial_map(source_positions, query_positions, max_distance_m, label):
+def _unique_spatial_map(source_positions, query_positions, max_distance_m, label, stats=None):
     """Return query-index -> source-index bijection.
 
     Prefer stable array identity when every same-index pair remains within the
@@ -578,6 +582,10 @@ def _unique_spatial_map(source_positions, query_positions, max_distance_m, label
     identity_distances = np.linalg.norm(query - source, axis=1)
     identity_max = float(np.max(identity_distances)) if len(identity_distances) else 0.0
     if identity_max <= limit:
+        if stats is not None:
+            stats["identity_calls"] = int(stats.get("identity_calls", 0)) + 1
+            stats["identity_vertices"] = int(stats.get("identity_vertices", 0)) + len(query)
+            stats["max_error_m"] = max(float(stats.get("max_error_m", 0.0)), identity_max)
         return np.arange(len(query), dtype=np.int64), identity_max
 
     # Fallback only when identity is not admissible. Hungarian assignment
@@ -602,15 +610,19 @@ def _unique_spatial_map(source_positions, query_positions, max_distance_m, label
             f"nearest_neighbor_duplicate_queries={duplicate_nearest}, "
             f"max_nearest_distance={float(np.max(nearest_distances)):.6g} m"
         )
+    if stats is not None:
+        stats["hungarian_calls"] = int(stats.get("hungarian_calls", 0)) + 1
+        stats["hungarian_vertices"] = int(stats.get("hungarian_vertices", 0)) + len(query)
+        stats["max_error_m"] = max(float(stats.get("max_error_m", 0.0)), max_assigned)
     return query_to_source, max_assigned
 
 
-def map_current_to_stable(current_positions, previous_stable_positions, particle_size_m):
+def map_current_to_stable(current_positions, previous_stable_positions, particle_size_m, stats=None):
     """Map a potentially permuted current array onto persistent material IDs."""
     current = np.asarray(current_positions, dtype=np.float64)
     stable_to_current, max_d = _unique_spatial_map(
         current, previous_stable_positions, max(0.75*particle_size_m, 1e-6),
-        "Genesis-to-stable material mapping")
+        "Genesis-to-stable material mapping", stats=stats)
     stable = current[stable_to_current]
     current_to_stable = np.empty(len(current), dtype=np.int64)
     current_to_stable[stable_to_current] = np.arange(len(current), dtype=np.int64)
@@ -687,10 +699,11 @@ def install_ipc_surface_force_hook(uipc, force_state, cfg, hook_state, pin_root=
                 if forces.shape != (hook_state["vertex_count"], 3):
                     raise RuntimeError(f"Pressure force buffer shape mismatch: {forces.shape}")
                 ipc_positions = to_numpy(uipc.view(position_attr)).reshape(-1, 3)
+                force_stats = hook_state.setdefault("force_mapping_stats", {})
                 ipc_to_source, mapping_error = _unique_spatial_map(
                     source_positions, ipc_positions,
                     max(0.75*float(cfg["resolution"]["particle_size_mm"])/1000.0, 1e-6),
-                    "Genesis-to-IPC force-buffer mapping")
+                    "Genesis-to-IPC force-buffer mapping", stats=force_stats)
                 ipc_forces = forces[ipc_to_source]
                 uipc.view(force_attr).reshape(len(ipc_forces), -1)[:] = ipc_forces
                 uipc.view(force_mask)[:] = 1
@@ -885,7 +898,8 @@ def run_genesis(cfg, args):
                      coupler_options=coupler_options,show_viewer=False)
 
     force_state = {"forces":None}
-    hook_state = {"vertex_count":0,"animator_registered":False,"animator_calls":0}
+    hook_state = {"vertex_count":0,"animator_registered":False,"animator_calls":0,
+        "material_mapping_stats":{},"force_mapping_stats":{}}
     # Initialize every gate before any runtime branch; report generation must
     # never fail with an unbound acceptance variable after a valid CSV exists.
     mapping_gate = False
@@ -914,7 +928,7 @@ def run_genesis(cfg, args):
     particle_size = float(cfg["resolution"]["particle_size_mm"])/1000.0
     stable_to_raw, initial_map_error = _unique_spatial_map(
         raw_rest,np.asarray(initial_mesh.vertices),max(0.75*particle_size,1e-6),
-        "initial Genesis-to-rest material map")
+        "initial Genesis-to-rest material map", stats=hook_state["material_mapping_stats"])
     raw_to_stable = np.empty(len(raw_rest),dtype=np.int64)
     raw_to_stable[stable_to_raw] = np.arange(len(raw_rest),dtype=np.int64)
     rest = raw_rest[stable_to_raw].copy()
@@ -970,6 +984,7 @@ def run_genesis(cfg, args):
         "inner_tail_sum_Fx_N","inner_tail_sum_Fradial_N","virtual_root_area_m2",
         "virtual_root_pressure_force_N","unresolved_nonlocal_pairs",
         "minimum_nonlocal_distance_mm","contact_audit_status","material_mapping_max_error_m","force_mapping_max_error_m",
+        "material_identity_calls","material_hungarian_calls","force_identity_calls","force_hungarian_calls",
         "dV_m3","gas_pressure_work_J","gas_pressure_work_full_bore_counterfactual_J",
         "lip_axial_force_work_J","lip_pressure_vector_work_J","outer_pressure_work_J",
         "inner_tail_pressure_work_J","total_pressure_surface_work_J","pressure_work_balance_residual_J",
@@ -989,7 +1004,8 @@ def run_genesis(cfg, args):
                 "total_pressure_surface_work_J":0.0,"pressure_work_balance_residual_J":0.0}
             if step>0:
                 current_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
-                current,raw_to_stable,mapping_error = map_current_to_stable(current_raw,stable_reference_positions,particle_size)
+                current,raw_to_stable,mapping_error = map_current_to_stable(
+                    current_raw,stable_reference_positions,particle_size,stats=hook_state["material_mapping_stats"])
                 validate_topology_mapping(faces_raw,raw_to_stable,faces,"per-step Genesis material topology")
                 pre_step_positions = current.copy()
                 regional_nodal_forces = pressure_nodal_forces_by_region(
@@ -1005,7 +1021,8 @@ def run_genesis(cfg, args):
                 if int(hook_state.get("animator_calls",0)) <= calls_before:
                     raise RuntimeError("Native IPC external-force Animator did not execute during scene.step")
             current_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
-            current,raw_to_stable,mapping_error = map_current_to_stable(current_raw,stable_reference_positions,particle_size)
+            current,raw_to_stable,mapping_error = map_current_to_stable(
+                current_raw,stable_reference_positions,particle_size,stats=hook_state["material_mapping_stats"])
             validate_topology_mapping(faces_raw,raw_to_stable,faces,"per-step Genesis audit topology")
             hook_state["last_material_mapping_max_error_m"] = mapping_error
             lip_x = find_lip_x(current,lip_indices)
@@ -1085,6 +1102,10 @@ def run_genesis(cfg, args):
                 "contact_audit_status":contact_label,
                 "material_mapping_max_error_m":hook_state.get("last_material_mapping_max_error_m"),
                 "force_mapping_max_error_m":hook_state.get("last_force_mapping_max_error_m",""),
+                "material_identity_calls":hook_state["material_mapping_stats"].get("identity_calls",0),
+                "material_hungarian_calls":hook_state["material_mapping_stats"].get("hungarian_calls",0),
+                "force_identity_calls":hook_state["force_mapping_stats"].get("identity_calls",0),
+                "force_hungarian_calls":hook_state["force_mapping_stats"].get("hungarian_calls",0),
                 **step_work,
                 **energy_audit}
             writer.writerow(writer_row)
@@ -1102,7 +1123,8 @@ def run_genesis(cfg, args):
 
     elapsed = time.perf_counter()-start
     final_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
-    final,final_raw_to_stable,final_mapping_error = map_current_to_stable(final_raw,stable_reference_positions,particle_size)
+    final,final_raw_to_stable,final_mapping_error = map_current_to_stable(
+        final_raw,stable_reference_positions,particle_size,stats=hook_state["material_mapping_stats"])
     validate_topology_mapping(faces_raw,final_raw_to_stable,faces,"final Genesis material topology")
     hook_state["last_material_mapping_max_error_m"] = final_mapping_error
     final_lip = find_lip_x(final,lip_indices)
@@ -1225,6 +1247,9 @@ def run_genesis(cfg, args):
             "material_friction_mu":diagnostic_friction_mu,
             "bending_stiffness_scale":diagnostic_bending_scale,
             "purpose":"real FEM/IPC solver ablation; not a physical acceptance configuration unless all frozen baseline values are restored"},
+        "mapping_statistics":{"material":hook_state.get("material_mapping_stats",{}),
+            "force_buffer":hook_state.get("force_mapping_stats",{}),
+            "interpretation":"identity and Hungarian calls/vertices are counted separately; max drift remains gated"},
         "contact":{"contact_audit":last_contact,"ipc_coupler":"enabled",
             "contact_d_hat_m":contact_d_hat_m,
             "contact_d_hat_film_thickness_ratio":float(cfg["contact"]["contact_d_hat"]["thickness_ratio"]),
