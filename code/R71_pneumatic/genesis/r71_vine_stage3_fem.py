@@ -813,7 +813,7 @@ def run_zero_load_invariance_probe(cfg, steps=100):
         sim = gs.options.SimOptions(dt=dt,substeps=substeps,gravity=(0.0,0.0,0.0))
         fem = gs.options.FEMOptions(dt=dt/substeps,damping=0.0,use_implicit_solver=False)
         scene = gs.Scene(sim_options=sim,fem_options=fem,
-                         coupler_options=gs.options.IPCCouplerOptions(),show_viewer=False)
+                         coupler_options=gs.options.IPCCouplerOptions(contact_d_hat=resolve_contact_d_hat(cfg)),show_viewer=False)
         state = {"forces":None,"source_positions":None}
         hook = {"vertex_count":0,"animator_registered":False,"animator_calls":0}
         restore = install_ipc_surface_force_hook(uipc,state,cfg,hook,pin_root=True)
