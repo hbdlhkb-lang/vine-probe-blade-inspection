@@ -837,7 +837,8 @@ def run_genesis(cfg, args):
         float(cfg["acceptance"]["recruitment_relative_tolerance"])*max(abs(outer_advance),abs(tail_shortening),1e-9))
     contact_pairs = last_contact.get("unresolved_nonlocal_pairs")
     contact_gate = contact_pairs==0
-    force_gate = bool(hook_state["animator_registered"] and hook_state.get("animator_calls",0)>0 and hook_state.get("last_force_norm_N",0.0)>0.0)
+    force_mapping_gate = hook_state.get("last_force_mapping_max_error_m",float("inf")) <= max(0.75*particle_size,1e-6)
+    force_gate = bool(hook_state["animator_registered"] and hook_state.get("animator_calls",0)>0 and hook_state.get("last_force_norm_N",0.0)>0.0 and force_mapping_gate)
     pressure_gate = (cfg["gas"]["state_equation"]=="p_absolute=m*R*T/V" and
         cfg["gas"]["divergence_volume_role"]=="audit_only_never_pressure_feedback")
     coupler = None
@@ -872,7 +873,8 @@ def run_genesis(cfg, args):
         "native_pressure_force":{"pass":bool(force_gate),
             "animator_calls":int(hook_state.get("animator_calls",0)),
             "mechanism":"libuipc FiniteElementExternalForce + per-vertex IPC Animator",
-            "units":"N per vertex","virtual_root_pressure_force_N":0.0},
+            "units":"N per vertex","virtual_root_pressure_force_N":0.0,
+            "force_mapping_pass":bool(force_mapping_gate),"force_mapping_max_error_m":hook_state.get("last_force_mapping_max_error_m")},
     }
     all_gates = [od_gate,lip_gate,tail_gate,recruit_gate,pressure_gate,contact_gate,material_model_gate,force_gate,mapping_gate]
     result = {
