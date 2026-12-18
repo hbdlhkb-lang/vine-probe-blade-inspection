@@ -54,63 +54,82 @@ def to_numpy(value):
     if hasattr(value, "numpy"): value = value.numpy()
     return np.asarray(value)
 
-def boundary_loops(faces):
-    f = np.asarray(faces, dtype=np.int64)
-    all_edges = np.vstack((f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]))
-    unique, counts = np.unique(np.sort(all_edges, axis=1), axis=0, return_counts=True)
-    edges = unique[counts == 1]
-    adjacency = {}
-    for a, b in edges:
-        adjacency.setdefault(int(a), []).append(int(b))
-        adjacency.setdefault(int(b), []).append(int(a))
-    if not adjacency or any(len(v) != 2 for v in adjacency.values()):
-        raise ValueError("Open surface boundary is not a set of degree-2 loops")
-    unused = {tuple(sorted((int(a), int(b)))) for a, b in edges}
-    loops = []
-    while unused:
-        start, current = next(iter(unused))
-        loop, previous = [start], -1
-        while True:
-            candidates = adjacency[current]
-            nxt = candidates[0] if candidates[0] != previous else candidates[1]
-            unused.discard(tuple(sorted((current, nxt))))
-            if nxt == start: break
-            if nxt in loop: raise ValueError("Boundary loop contains repeated vertex")
-            loop.append(nxt)
-            previous, current = current, nxt
-        loops.append(loop)
-    return loops
+def boundary_rings_for_audit(vertices, cfg):
+    """Identify the two physical open-end rings from axial position and radius.
 
-def close_for_audit(vertices, faces, s1):
-    """Virtual annulus closes the two open boundary loops for volume audit only."""
-    loops = boundary_loops(faces)
-    if len(loops) != 2:
-        raise ValueError(f"Expected two open boundary loops; found {len(loops)}")
-    loops = sorted(loops, key=lambda q: float(np.mean(vertices[q, 0])))
-    def angular_order(loop):
-        p = vertices[np.asarray(loop, dtype=np.int64)]
-        angles = np.arctan2(p[:, 2], p[:, 1])
-        order = np.argsort(angles)
-        return np.asarray(loop, dtype=np.int64)[order], np.sort(angles)
-    a, aa = angular_order(loops[0])
-    b, ab = angular_order(loops[1])
-    # Zipper triangulation supports unequal boundary-loop counts after remeshing.
-    # Both loops are angle-sorted around the axial x direction.
+    This intentionally avoids walking remeshed face adjacency: Genesis may
+    introduce T-junctions/non-manifold boundary edges. The root is the outer
+    radius ring at minimum x; the free end is the inner-radius ring at its
+    minimum x. Returned indices are angularly ordered for virtual closure only.
+    """
+    p = np.asarray(vertices, dtype=np.float64)
+    x = p[:, 0]
+    radius = np.linalg.norm(p[:, 1:3], axis=1)
+    g = cfg["geometry"]
+    R = float(g["natural_radius_m"])
+    r_inner = R - 2.0 * float(g["lip_radius_m"])
+    particle = float(cfg["resolution"]["particle_size_mm"]) / 1000.0
+    root_tol = max(float(cfg["boundary"]["root_ring_tolerance_m"]), 0.75 * particle)
+    radial_tol = max(0.75 * particle, 0.00075)
+
+    x_min = float(np.min(x))
+    root_mask = (x <= x_min + root_tol) & (np.abs(radius - R) <= radial_tol)
+    root = np.flatnonzero(root_mask)
+    if len(root) < 3:
+        raise RuntimeError(
+            f"Cannot identify outer root ring by x/radius: {len(root)} vertices; "
+            f"x_min={x_min:.6g}, target_radius={R:.6g}"
+        )
+
+    inner_candidates = np.flatnonzero(np.abs(radius - r_inner) <= radial_tol)
+    if len(inner_candidates) < 3:
+        wider = max(1.5 * particle, 0.0015)
+        inner_candidates = np.flatnonzero(np.abs(radius - r_inner) <= wider)
+    if len(inner_candidates) < 3:
+        raise RuntimeError(
+            f"Cannot identify inner-tail ring by radius: {len(inner_candidates)} "
+            f"candidates; target_radius={r_inner:.6g}"
+        )
+    tail_x_min = float(np.min(x[inner_candidates]))
+    tail_tol = max(0.75 * particle, 0.00075)
+    tail = inner_candidates[x[inner_candidates] <= tail_x_min + tail_tol]
+    if len(tail) < 3:
+        raise RuntimeError(
+            f"Cannot identify inner-tail end ring by x/radius: {len(tail)} vertices; "
+            f"x_min_on_inner_radius={tail_x_min:.6g}"
+        )
+    if np.intersect1d(root, tail, assume_unique=False).size:
+        raise RuntimeError("Outer root and inner-tail ring selections overlap")
+
+    def angular_order(indices):
+        q = p[indices]
+        order = np.argsort(np.arctan2(q[:, 2], q[:, 1]))
+        return np.asarray(indices, dtype=np.int64)[order], np.sort(
+            np.arctan2(q[:, 2], q[:, 1])
+        )
+    return angular_order(root), angular_order(tail)
+
+
+def close_for_audit(vertices, faces, s1, cfg):
+    """Close x/radius-identified end rings virtually; closure is audit-only."""
+    (a, aa), (b, ab) = boundary_rings_for_audit(vertices, cfg)
+    na, nb = len(a), len(b)
     annulus = []
     ia = ib = 0
-    na, nb = len(a), len(b)
     for _ in range(na + nb):
-        next_a = aa[(ia + 1) % na] + (2.0*math.pi if ia + 1 == na else 0.0)
-        next_b = ab[(ib + 1) % nb] + (2.0*math.pi if ib + 1 == nb else 0.0)
+        next_a = aa[ia + 1] if ia + 1 < na else aa[0] + 2.0 * math.pi
+        next_b = ab[ib + 1] if ib + 1 < nb else ab[0] + 2.0 * math.pi
         if ia < na and (ib >= nb or next_a <= next_b):
             annulus.append((int(a[ia % na]), int(a[(ia + 1) % na]), int(b[ib % nb])))
             ia += 1
         else:
             annulus.append((int(a[ia % na]), int(b[(ib + 1) % nb]), int(b[ib % nb])))
             ib += 1
-    closed = np.vstack((faces, np.asarray(annulus, dtype=np.int64)))
+    closed = np.vstack((np.asarray(faces, dtype=np.int64),
+                        np.asarray(annulus, dtype=np.int64)))
     signed = s1.divergence_volume(vertices, closed)
-    if abs(signed) < 1e-12: raise ValueError("Virtual-closure volume is degenerate")
+    if abs(signed) < 1e-12:
+        raise ValueError("Virtual x/radius ring closure volume is degenerate")
     membrane = np.asarray(faces, dtype=np.int64).copy()
     if signed < 0:
         membrane[:, [1, 2]] = membrane[:, [2, 1]]
@@ -166,27 +185,51 @@ def diameter_metrics(positions, cfg, lip_x):
                                      float(np.min(positions[inner, 0])))*1000,
     }
 
-def make_rest_neighbor_pairs(rest_positions, particle_size_m):
-    from scipy.spatial import cKDTree
-    pairs = cKDTree(rest_positions).query_pairs(r=particle_size_m, output_type="ndarray")
-    return {(int(a), int(b)) for a, b in pairs}
+def contact_audit(rest_positions, current_positions, particle_size_m, chunk_size=16):
+    """Bounded-memory nonlocal particle audit; never materializes all query pairs.
 
-def contact_audit(rest_positions, current_positions, particle_size_m, rest_neighbor_pairs):
+    Query results are processed in small point batches. Pair distances are
+    vectorized per point and rest-neighbor exclusions are tested from the rest
+    coordinates directly, avoiding a potentially enormous Python set.
+    """
     try:
         from scipy.spatial import cKDTree
     except Exception as exc:
         return {"status": "UNAVAILABLE_SCIPY", "error": str(exc),
                 "unresolved_nonlocal_pairs": None, "minimum_nonlocal_distance_mm": None}
-    pairs = cKDTree(current_positions).query_pairs(
-        r=particle_size_m*(1-1e-3), output_type="ndarray")
-    unresolved, minimum = 0, float("inf")
-    for a, b in pairs:
-        if (int(a), int(b)) in rest_neighbor_pairs: continue
-        d = float(np.linalg.norm(current_positions[a] - current_positions[b]))
-        minimum = min(minimum, d)
-        unresolved += 1
+    rest = np.asarray(rest_positions, dtype=np.float64)
+    current = np.asarray(current_positions, dtype=np.float64)
+    if rest.shape != current.shape or rest.ndim != 2 or rest.shape[1] != 3:
+        raise ValueError("Rest/current particle arrays must have identical (N,3) shape")
+    tree = cKDTree(current)
+    threshold = particle_size_m * (1.0 - 1e-3)
+    rest_threshold2 = particle_size_m * particle_size_m * (1.0 + 1e-9)
+    unresolved, minimum, candidates_examined = 0, float("inf"), 0
+    n = len(current)
+    for start in range(0, n, max(1, int(chunk_size))):
+        stop = min(n, start + max(1, int(chunk_size)))
+        neighborhoods = tree.query_ball_point(current[start:stop], r=threshold)
+        for offset, neighbors in enumerate(neighborhoods):
+            i = start + offset
+            js = np.asarray(neighbors, dtype=np.int64)
+            js = js[js > i]  # each unordered pair exactly once; omit self
+            if js.size == 0:
+                continue
+            candidates_examined += int(js.size)
+            rest_delta = rest[js] - rest[i]
+            nonlocal_mask = np.einsum("ij,ij->i", rest_delta, rest_delta) > rest_threshold2
+            if not np.any(nonlocal_mask):
+                continue
+            selected = js[nonlocal_mask]
+            delta = current[selected] - current[i]
+            distances = np.sqrt(np.einsum("ij,ij->i", delta, delta))
+            unresolved += int(len(selected))
+            minimum = min(minimum, float(np.min(distances)))
     return {"status": "PASS" if unresolved == 0 else "CONTACT_RESIDUAL",
             "unresolved_nonlocal_pairs": unresolved,
+            "candidate_pairs_examined": candidates_examined,
+            "audit_chunk_size": max(1, int(chunk_size)),
+            "pair_storage": "bounded_per_particle_batches_no_global_pair_set",
             "minimum_nonlocal_distance_mm": None if minimum == float("inf") else minimum*1000,
             "native_genesis_particle_collision": "enabled_by_PBD_solver",
             "triangle_level_CCD": "DEFERRED_NOT_IMPLEMENTED"}
@@ -281,23 +324,27 @@ def run_genesis(cfg, args):
             air_resistance=float(cfg["material"]["air_resistance"])),
         morph=gs.morphs.Mesh(file=str(obj_path), pos=(0.0, 0.0, 0.0)),
         surface=gs.surfaces.Default(color=(0.2, 0.65, 0.9, 1.0), vis_mode="visual"))
-    scene.build(n_envs=0)
+    scene.build()
 
     rest = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
+    mesh_vertices = getattr(cloth.mesh, "verts", None)
+    if mesh_vertices is None:
+        mesh_vertices = getattr(cloth.mesh, "vertices", None)
+    if mesh_vertices is None:
+        raise RuntimeError("Genesis cloth mesh exposes neither 'verts' nor 'vertices'")
     faces = np.asarray(cloth.mesh.faces, dtype=np.int64)
-    if len(rest) != len(cloth.mesh.vertices):
+    if len(rest) != len(mesh_vertices):
         raise RuntimeError("PBD particle count does not match remeshed surface vertices")
     if len(rest) > capacity:
         raise RuntimeError(f"Remeshed particle count {len(rest)} exceeds capacity {capacity}")
     if int(getattr(cloth, "_particle_start", 0)) != 0:
         raise RuntimeError("Stage 2 expects the vine cloth to be the first and only PBD entity")
 
-    root_tol = float(cfg["boundary"]["root_ring_tolerance_m"])
-    root_idx = np.where(rest[:, 0] <= float(np.min(rest[:, 0]))+root_tol)[0]
-    if len(root_idx) < 3: raise RuntimeError("Could not identify outer root ring")
+    (root_ring, _), _tail_ring = boundary_rings_for_audit(rest, cfg)
+    root_idx = root_ring
     cloth.fix_particles(root_idx)
 
-    pressure_faces, _, initial_div = close_for_audit(rest, faces, s1)
+    pressure_faces, _, initial_div = close_for_audit(rest, faces, s1, cfg)
     rest_area, _, _ = s1.triangle_geometry(rest, pressure_faces)
     particle_mass = float(np.sum(rest_area))*float(cfg["material"]["rho_area_kg_m2"])/len(rest)
     if particle_mass <= 0 or not math.isfinite(particle_mass):
@@ -312,8 +359,6 @@ def run_genesis(cfg, args):
     mass = rho_ambient*v0
     gas = gas_state(cfg, mass, volume)
     pressure_pa = gas["p_gauge_Pa"]
-    rest_neighbors = make_rest_neighbor_pairs(rest, particle_size)
-
     csv_path = Path(args.csv)
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     columns = ["step","time_s","lip_x_m","lip_increment_m","V_axial_control_m3",
@@ -357,10 +402,10 @@ def run_genesis(cfg, args):
 
             contact_label = ""
             if step % audit_stride == 0 or step == steps:
-                last_contact = contact_audit(rest,current,particle_size,rest_neighbors)
+                last_contact = contact_audit(rest,current,particle_size)
                 contact_label = last_contact["status"]
                 try:
-                    _, _, last_div = close_for_audit(current,faces,s1)
+                    _, _, last_div = close_for_audit(current,faces,s1,cfg)
                 except Exception:
                     last_div = float("nan")
                     contact_label = contact_label + ";DIVERGENCE_AUDIT_INVALID"
@@ -388,7 +433,7 @@ def run_genesis(cfg, args):
     final = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
     final_lip = find_lip_x(final,cfg,previous_lip)
     final_volume = axial_control_volume(cfg,final_lip,lip_x0)
-    try: _, _, final_div = close_for_audit(final,faces,s1)
+    try: _, _, final_div = close_for_audit(final,faces,s1,cfg)
     except Exception: final_div = float("nan")
     final_metrics = diameter_metrics(final,cfg,final_lip)
     result = {
