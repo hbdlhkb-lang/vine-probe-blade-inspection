@@ -532,7 +532,7 @@ def run_ipc_force_probe(cfg):
         if not np.all(probe_nodal[:,2] > 0.0) or np.any(probe_nodal[:,:2] != 0.0):
             raise RuntimeError("Synthetic triangle p*A*n probe did not produce a +Z nodal load")
         state["forces"] = probe_nodal.copy()
-        state["source_positions"] = before.copy()
+        state["source_positions"] = probe_v.copy()
         scene.step()
         after = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
         dz = float(np.mean(after[:,2]-before[:,2]))
