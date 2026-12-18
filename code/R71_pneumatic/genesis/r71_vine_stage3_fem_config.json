@@ -1,0 +1,147 @@
+{
+  "meta": {
+    "stage": "R71_STAGE3_FEM_SHELL",
+    "version": "0.1.0",
+    "status": "FEM_shell_implementation_candidate_pending_local_Genesis_1_6_GPU_IPC_validation",
+    "units": "SI internally"
+  },
+  "geometry": {
+    "nominal_OD_mm": 50,
+    "natural_diameter_mm": 48.5,
+    "natural_radius_m": 0.02425,
+    "outer_wall_length_m": 0.3,
+    "inner_tail_length_m": 0.09,
+    "lip_radius_m": 0.003,
+    "initial_lip_curvature_radius_m": 0.003,
+    "film_thickness_m": 0.00012,
+    "n_path": 60,
+    "n_theta": 48,
+    "tip": "continuous U-fold open tip; no end cap"
+  },
+  "resolution": {
+    "particle_size_mm": 2.5,
+    "expected_particle_count": 9749,
+    "circumference_spacing_rule": "particle_size_mm <= 2*pi*R/n_theta",
+    "classification": "resolution_proxy"
+  },
+  "material": {
+    "C10_Pa": 50300000,
+    "D1_Pa_inverse": 0,
+    "mu_small_strain_Pa": 100600000,
+    "nu": 0.49,
+    "E_Genesis_Pa": 299788000,
+    "rho_kg_m3": 1417,
+    "thickness_m": 0.00012,
+    "bending_stiffness_Nm": 0.00002840470588235294,
+    "mapping": "C10/D1_to_Genesis_E/nu_calibration_proxy_not_equivalence",
+    "bending_mapping": "isotropic_shell_hinge_kappa=E*h^3/(24*(1-nu^2)); proxy_pending_material_calibration"
+  },
+  "friction": {
+    "mu_self": 0.84,
+    "classification": "TPU_proxy_not_calibrated"
+  },
+  "solver": {
+    "dt_s": 0.0001,
+    "substeps": 5,
+    "solver_substep_dt_s": 0.00002,
+    "note": "Genesis FEM.Cloth is advanced by IPCCoupler; no PBD compliance/iteration controls are used"
+  },
+  "time": {
+    "dt_s": 0.0001,
+    "duration_s": 3,
+    "explicit_stability_observation": {
+      "dt_1e-4_s_substeps_5": "user_local_harness_baseline; formal repository runner requires rerun",
+      "dt_5e-5_s": "previous runner setting; not the aligned baseline",
+      "scope": "user-reported local measurements; not independently reproduced by this repository runner"
+    },
+    "harness_alignment": {
+      "reference": "user-local r71_stage2_evert_run.py",
+      "dt_s": 0.0001,
+      "substeps": 5,
+      "air_resistance": 0,
+      "bending_compliance": 0.00001,
+      "scope": "align solver baseline; physical acceptance still pending local rerun"
+    }
+  },
+  "gas": {
+    "ambient_pressure_Pa": 101325,
+    "temperature_K": 293.15,
+    "R_specific_J_kgK": 287.05,
+    "V0_m3": 0.0015,
+    "pump_Q0_L_min": 16.5,
+    "pump_slope_L_min_bar": 11.25,
+    "flow_basis": "free_air",
+    "frozen_working_pressure_Pa": 13790,
+    "control_volume": "V0 + A_cross*(lip_x-lip_x0)",
+    "A_cross": "pi*R^2",
+    "mass_update": "dm=rho_ambient*Q_free_air*dt",
+    "state_equation": "p_absolute=m*R*T/V",
+    "divergence_volume_role": "audit_only_never_pressure_feedback"
+  },
+  "boundary": {
+    "root_fixed": "outer root boundary ring only",
+    "inner_tail": "free",
+    "root_ring_tolerance_m": 0.001
+  },
+  "contact": {
+    "native_genesis_pbd_particle_self_collision": true,
+    "target_distance_rule": "particle_size",
+    "topology_exclusion_rule": "exclude pairs whose rest distance is <= particle_size, matching Genesis PBD collision kernel",
+    "lip_radius_band_m": 0.0025,
+    "audit_stride_steps": 100,
+    "lip_monotonic_tolerance_m": 1e-7,
+    "stop_on_unresolved_particle_contact": false,
+    "triangle_level_ccd": "deferred; particle collision is not triangle CCD",
+    "diagnostic_policy": "continue_to_requested_duration; any residual fails contact acceptance and requires visual penetration review"
+  },
+  "claims": {
+    "not_claimable": [
+      "production performance",
+      "full blade-scale operation",
+      "experimental validation",
+      "leak-tightness",
+      "sub-mm contact accuracy",
+      "C10-to-D1 constitutive equivalence",
+      "continuous eversion until Genesis 1.6 FEM/IPC runtime and bench validation pass",
+      "material calibration equivalence between C10/D1 and Genesis E/nu",
+      "absence of all mesh intersections without local visual review"
+    ],
+    "leakage_modeled": false
+  },
+  "gravity": {
+    "gravity_m_s2": [
+      0,
+      0,
+      0
+    ],
+    "applied_at": [
+      "SimOptions",
+      "PBDOptions"
+    ]
+  },
+  "acceptance": {
+    "outer_OD_max_mm": 50,
+    "lip_nonnegative_fraction_min": 0.95,
+    "tail_span_growth_tolerance_mm": 0.5,
+    "recruitment_absolute_tolerance_mm": 1,
+    "recruitment_relative_tolerance": 0.25,
+    "pressure_source": "pump_curve_plus_pV_mRT_only",
+    "contact_visual_review": "required; particle audit is not triangle CCD",
+    "outer_OD_min_mm": 48.4,
+    "outer_OD_min_tolerance_below_nominal_mm": 0.1
+  },
+  "fem": {
+    "damping": 0,
+    "use_implicit_solver": true
+  },
+  "ipc": {
+    "coupler": "gs.options.IPCCouplerOptions()",
+    "backend": "CUDA",
+    "contact_resistance_Pa": null,
+    "contact_enable": true,
+    "force_path": "libuipc FiniteElementExternalForce + IPC Animator",
+    "pressure_units": "N per FEM vertex",
+    "pressure_distribution": "current triangle p*A*n divided equally among its three vertices",
+    "contact_audit": "IPC native CCD plus retained vertex-distance diagnostic proxy"
+  }
+}
