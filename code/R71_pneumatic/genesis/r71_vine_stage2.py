@@ -158,51 +158,103 @@ def gas_state(cfg, mass_kg, volume_m3):
             "rho_ambient_kg_m3": rho}
 
 def identify_initial_lip_indices(rest_positions, cfg):
-    """Freeze particle IDs on the initial distal lip ring; never reselect by radius."""
+    """Freeze a broad, robust initial distal-ring candidate set (>=20 particles)."""
     g = cfg["geometry"]
     expected_tip_x = float(g["outer_wall_length_m"]) + float(g["initial_lip_curvature_radius_m"])
     x = np.asarray(rest_positions, dtype=np.float64)[:, 0]
-    x_max = float(np.max(x))
-    # Genesis' remeshed cloth particles lie on the input midsurface. Select the
-    # distal-most initial ring using an axial threshold, then retain those IDs.
-    tol = max(1e-7, 0.02 * float(cfg["resolution"]["particle_size_mm"]) / 1000.0)
-    indices = np.flatnonzero(x >= max(expected_tip_x, x_max) - tol)
-    if len(indices) < 3:
-        # Robust fallback for small remesh-coordinate offsets: retain the
-        # particles closest to the expected distal tip, not a moving radius band.
-        distance = np.abs(x - expected_tip_x)
-        cutoff = float(np.partition(distance, min(2, len(distance)-1))[min(2, len(distance)-1)])
-        indices = np.flatnonzero(distance <= cutoff + 1e-10)
-    if len(indices) < 3:
+    target_count = min(len(x), max(20, int(round(0.75 * int(g["n_theta"])))))
+    order = np.argsort(np.abs(x - expected_tip_x), kind="stable")
+    indices = np.asarray(order[:target_count], dtype=np.int64)
+    if len(indices) < 20:
+        raise RuntimeError(f"Initial lip candidate set too small: {len(indices)}")
+    selected_span_mm = float(np.ptp(x[indices])) * 1000.0
+    max_span_mm = 2.0 * float(cfg["resolution"]["particle_size_mm"])
+    if selected_span_mm > max_span_mm:
         raise RuntimeError(
-            f"Cannot identify initial distal lip ring: {len(indices)} particles; "
-            f"expected_tip_x={expected_tip_x:.6g}, x_max={x_max:.6g}"
+            f"Initial lip candidates are not a compact ring: span={selected_span_mm:.3f} mm "
+            f"> {max_span_mm:.3f} mm"
         )
-    return indices.astype(np.int64, copy=False)
+    return indices
 
 
 def find_lip_x(positions, lip_indices):
-    """Track the same initial lip-ring particles throughout the simulation."""
+    """Track the same frozen initial lip candidates using a median estimator."""
     p = np.asarray(positions, dtype=np.float64)
     idx = np.asarray(lip_indices, dtype=np.int64)
-    if idx.size < 3 or np.max(idx) >= len(p):
-        raise RuntimeError("Initial lip particle IDs are invalid for current particle array")
+    if idx.size < 20 or np.max(idx) >= len(p):
+        raise RuntimeError("Initial lip particle IDs are invalid or fewer than 20")
     return float(np.median(p[idx, 0]))
 
-def diameter_metrics(positions, cfg, lip_x):
-    g = cfg["geometry"]
-    mid = float(g["natural_radius_m"]) - float(g["lip_radius_m"])
-    x_cut = lip_x - 2*float(g["lip_radius_m"])
-    r = np.linalg.norm(positions[:, 1:3], axis=1)
-    outer, inner = (positions[:, 0] < x_cut) & (r > mid), (positions[:, 0] < x_cut) & (r < mid)
-    if np.count_nonzero(outer) < 3 or np.count_nonzero(inner) < 3:
+
+def identify_material_region_tags(rest_positions, initial_mesh, cfg, faces):
+    """Transfer outer/lip/inner-tail material labels onto Genesis remeshed particles/faces."""
+    try:
+        from scipy.spatial import cKDTree
+    except Exception as exc:
+        raise RuntimeError("scipy is required to transfer material-region tags") from exc
+    rest = np.asarray(rest_positions, dtype=np.float64)
+    tree = cKDTree(np.asarray(initial_mesh.vertices, dtype=np.float64))
+    _, nearest = tree.query(rest, k=1)
+    n_theta = int(cfg["geometry"]["n_theta"])
+    n_path = len(initial_mesh.path_s)
+    n_outer = max(3, int(int(cfg["geometry"]["n_path"]) * 0.45))
+    n_lip = max(8, int(int(cfg["geometry"]["n_path"]) * 0.10))
+    path_index = np.minimum(np.asarray(nearest, dtype=np.int64) // n_theta, n_path - 1)
+    particle_tags = np.where(path_index < n_outer, 0,
+                     np.where(path_index < n_outer + n_lip, 1, 2)).astype(np.int8)
+    face_tags = np.empty(len(faces), dtype=np.int8)
+    for i, face in enumerate(np.asarray(faces, dtype=np.int64)):
+        face_tags[i] = int(np.argmax(np.bincount(particle_tags[face], minlength=3)))
+    if set(np.unique(face_tags).tolist()) != {0, 1, 2}:
+        raise RuntimeError(f"Material face tagging incomplete: {np.unique(face_tags).tolist()}")
+    outer_indices = np.flatnonzero(particle_tags == 0)
+    lip_material_indices = np.flatnonzero(particle_tags == 1)
+    tail_indices = np.flatnonzero(particle_tags == 2)
+    if min(len(outer_indices), len(lip_material_indices), len(tail_indices)) < 20:
+        raise RuntimeError("Material-region particle tags are unexpectedly sparse")
+    return particle_tags, face_tags, outer_indices, lip_material_indices, tail_indices
+
+
+def pressure_force_decomposition(positions, faces, face_tags, pressure_pa, s1):
+    """Audit p*A*n by material region; virtual root closure is deliberately absent."""
+    area, normals, centroids = s1.triangle_geometry(positions, faces)
+    tri_force = float(pressure_pa) * area[:, None] * normals
+    result = {}
+    for tag, name in ((0, "outer"), (1, "lip"), (2, "inner_tail")):
+        mask = np.asarray(face_tags) == tag
+        if not np.any(mask):
+            raise RuntimeError(f"No pressure faces found for material region {name}")
+        radial = centroids[mask, 1:3]
+        radial_unit = radial / np.maximum(np.linalg.norm(radial, axis=1)[:, None], 1e-15)
+        radial_force = np.einsum("ij,ij->i", tri_force[mask, 1:3], radial_unit)
+        result[name] = {
+            "area_m2": float(np.sum(area[mask])),
+            "sum_Fx_N": float(np.sum(tri_force[mask, 0])),
+            "sum_Fradial_N": float(np.sum(radial_force)),
+            "triangle_count": int(np.count_nonzero(mask)),
+        }
+    result["gas_side_direction_check"] = {
+        "outer_radial_outward": result["outer"]["sum_Fradial_N"] > 0.0,
+        "lip_axial_forward": result["lip"]["sum_Fx_N"] > 0.0,
+        "inner_tail_radial_inward": result["inner_tail"]["sum_Fradial_N"] < 0.0,
+    }
+    return result
+
+
+def diameter_metrics(positions, cfg, lip_x, outer_indices, tail_indices):
+    p = np.asarray(positions, dtype=np.float64)
+    r = np.linalg.norm(p[:, 1:3], axis=1)
+    outer_r = r[np.asarray(outer_indices, dtype=np.int64)]
+    tail_r = r[np.asarray(tail_indices, dtype=np.int64)]
+    tail_x = p[np.asarray(tail_indices, dtype=np.int64), 0]
+    if min(len(outer_r), len(tail_r)) < 20:
         return {"outer_OD_mm": None, "inner_tail_OD_mm": None, "inner_tail_axial_span_mm": None}
     return {
-        "outer_OD_mm": 2*float(np.median(r[outer]))*1000,
-        "inner_tail_OD_mm": 2*float(np.median(r[inner]))*1000,
-        "inner_tail_axial_span_mm": (float(np.max(positions[inner, 0])) -
-                                     float(np.min(positions[inner, 0])))*1000,
+        "outer_OD_mm": 2*float(np.median(outer_r))*1000,
+        "inner_tail_OD_mm": 2*float(np.median(tail_r))*1000,
+        "inner_tail_axial_span_mm": float(np.ptp(tail_x))*1000,
     }
+
 
 def contact_audit(rest_positions, current_positions, particle_size_m, chunk_size=16):
     """Bounded-memory nonlocal particle audit; never materializes all query pairs.
