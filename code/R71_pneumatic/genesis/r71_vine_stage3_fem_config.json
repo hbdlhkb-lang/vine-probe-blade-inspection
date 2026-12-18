@@ -92,7 +92,17 @@
     "lip_monotonic_tolerance_m": 1e-7,
     "stop_on_unresolved_particle_contact": false,
     "triangle_level_ccd": "deferred; particle collision is not triangle CCD",
-    "diagnostic_policy": "continue_to_requested_duration; any residual fails contact acceptance and requires visual penetration review"
+    "diagnostic_policy": "continue_to_requested_duration; any residual fails contact acceptance and requires visual penetration review",
+    "contact_d_hat": {
+      "thickness_ratio": 0.4,
+      "derived_from": "geometry.film_thickness_m",
+      "classification": "contact_envelope_resolution_proxy_not_physical_material_parameter",
+      "allowed_ratio_range": [
+        0.2,
+        0.5
+      ],
+      "note": "Genesis IPC contact barrier activation distance; derive as thickness_ratio * film_thickness_m"
+    }
   },
   "claims": {
     "not_claimable": [
@@ -114,7 +124,9 @@
       0,
       0
     ],
-    "applied_at": ["SimOptions"]
+    "applied_at": [
+      "SimOptions"
+    ]
   },
   "acceptance": {
     "outer_OD_max_mm": 50,
