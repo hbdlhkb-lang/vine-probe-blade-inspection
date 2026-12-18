@@ -106,8 +106,9 @@
     "lip_radius_band_m": 0.0025,
     "audit_stride_steps": 100,
     "lip_monotonic_tolerance_m": 1e-7,
-    "stop_on_unresolved_particle_contact": true,
-    "triangle_level_ccd": "deferred; particle collision is not triangle CCD"
+    "stop_on_unresolved_particle_contact": false,
+    "triangle_level_ccd": "deferred; particle collision is not triangle CCD",
+    "diagnostic_policy": "continue_to_requested_duration; any residual fails contact acceptance and requires visual penetration review"
   },
   "claims": {
     "not_claimable": [
