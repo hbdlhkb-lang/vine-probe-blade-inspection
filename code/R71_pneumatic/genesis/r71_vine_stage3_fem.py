@@ -282,9 +282,11 @@ def diameter_metrics(positions, cfg, lip_x, outer_indices, tail_indices):
 def contact_audit(rest_positions, current_positions, contact_distance_m, topology_exclusion_distance_m, chunk_size=16):
     """Bounded-memory nonlocal particle audit; never materializes all query pairs.
 
-    Query results are processed in small point batches. Pair distances are
-    vectorized per point and rest-neighbor exclusions are tested from the rest
-    coordinates directly, avoiding a potentially enormous Python set.
+    Query results are processed in small point batches. Current-position
+    proximity uses the derived IPC d_hat; rest-neighbor exclusion still uses
+    particle spacing. This remains a vertex-distance proxy, not native IPC
+    contact-pair telemetry or triangle-level CCD. Pair distances are vectorized
+    per point, avoiding a potentially enormous Python set.
     """
     try:
         from scipy.spatial import cKDTree
