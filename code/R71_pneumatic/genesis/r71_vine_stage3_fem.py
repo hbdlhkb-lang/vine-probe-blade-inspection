@@ -425,8 +425,11 @@ def install_ipc_surface_force_hook(uipc, force_state, cfg, hook_state, pin_root=
                     raise RuntimeError("Pressure nodal force buffer is missing or has wrong FEM vertex shape")
                 uipc.view(force_attr)[:] = np.asarray(forces, dtype=np.float64)
                 uipc.view(force_mask)[:] = 1
+                hook_state["animator_calls"] = int(hook_state.get("animator_calls", 0)) + 1
+                hook_state["last_force_norm_N"] = float(np.linalg.norm(forces))
         self._ipc_animator.insert(obj, update_force)
         hook_state["animator_registered"] = True
+        hook_state.setdefault("animator_calls", 0)
 
     uipc.geometry.trimesh = patched_trimesh
     IPCCoupler._add_fem_entities_to_ipc = patched_add_fem_entities
@@ -450,7 +453,7 @@ def run_ipc_force_probe(cfg):
         probe_f = np.array([[0,1,2]],dtype=np.int32)
         write_obj(obj_path, probe_v, probe_f)
         state = {"forces": np.zeros((3,3),dtype=np.float64)}
-        hook = {"vertex_count":0,"animator_registered":False}
+        hook = {"vertex_count":0,"animator_registered":False,"animator_calls":0}
         restore = install_ipc_surface_force_hook(uipc,state,cfg,hook,pin_root=False)
         try:
             sim = gs.options.SimOptions(dt=1e-4,substeps=1,gravity=(0.0,0.0,0.0))
@@ -474,11 +477,12 @@ def run_ipc_force_probe(cfg):
         scene.step()
         after = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
         dz = float(np.mean(after[:,2]-before[:,2]))
-        if not hook["animator_registered"] or dz <= 1e-10:
+        if not hook["animator_registered"] or hook.get("animator_calls",0) < 1 or dz <= 1e-10:
             return {"status":"FAIL","animator_registered":hook["animator_registered"],
                     "mean_delta_z_m":dz,"hook":hook}
         return {"status":"PASS","animator_registered":True,"mean_delta_z_m":dz,
                 "force_constitution":hook.get("force_constitution"),
+                "animator_calls":hook.get("animator_calls"),
                 "external_force_enabled_mask":True,"backend":"Genesis FEM.Cloth + IPCCoupler + libuipc CUDA"}
 
 
@@ -510,7 +514,7 @@ def run_genesis(cfg, args):
                      coupler_options=coupler_options,show_viewer=False)
 
     force_state = {"forces":None}
-    hook_state = {"vertex_count":0,"animator_registered":False}
+    hook_state = {"vertex_count":0,"animator_registered":False,"animator_calls":0}
     restore_hook = install_ipc_surface_force_hook(uipc,force_state,cfg,hook_state,pin_root=True)
     try:
         material = gs.materials.FEM.Cloth(
@@ -585,7 +589,10 @@ def run_genesis(cfg, args):
                 current = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
                 nodal_forces = pressure_nodal_forces(current,membrane_faces,pressure_pa,s1)
                 force_state["forces"] = nodal_forces
+                calls_before = int(hook_state.get("animator_calls",0))
                 scene.step()
+                if int(hook_state.get("animator_calls",0)) <= calls_before:
+                    raise RuntimeError("Native IPC external-force Animator did not execute during scene.step")
             current = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
             lip_x = find_lip_x(current,lip_indices)
             increment = lip_x-previous_lip if step else 0.0
@@ -667,6 +674,7 @@ def run_genesis(cfg, args):
         float(cfg["acceptance"]["recruitment_relative_tolerance"])*max(abs(outer_advance),abs(tail_shortening),1e-9))
     contact_pairs = last_contact.get("unresolved_nonlocal_pairs")
     contact_gate = contact_pairs==0
+    force_gate = bool(hook_state["animator_registered"] and hook_state.get("animator_calls",0)>0 and hook_state.get("last_force_norm_N",0.0)>=0.0)
     pressure_gate = (cfg["gas"]["state_equation"]=="p_absolute=m*R*T/V" and
         cfg["gas"]["divergence_volume_role"]=="audit_only_never_pressure_feedback")
     coupler = None
@@ -694,11 +702,12 @@ def run_genesis(cfg, args):
             "ipc_solver":"IPCCoupler native CCD; visual review remains mandatory"},
         "FEM_constitutive_backend":{"pass":bool(material_model_gate),"runtime_shell_constitution":shell_type,
             "required":"NeoHookeanShell","C10_D1_mapping":"calibration_proxy_not_equivalence"},
-        "native_pressure_force":{"pass":bool(hook_state["animator_registered"]),
+        "native_pressure_force":{"pass":bool(force_gate),
+            "animator_calls":int(hook_state.get("animator_calls",0)),
             "mechanism":"libuipc FiniteElementExternalForce + per-vertex IPC Animator",
             "units":"N per vertex","virtual_root_pressure_force_N":0.0},
     }
-    all_gates = [od_gate,lip_gate,tail_gate,recruit_gate,pressure_gate,contact_gate,material_model_gate]
+    all_gates = [od_gate,lip_gate,tail_gate,recruit_gate,pressure_gate,contact_gate,material_model_gate,force_gate]
     result = {
         "stage":"R71_STAGE3_FEM_SHELL",
         "status":"PHYSICAL_ACCEPTANCE_PENDING_OR_FAIL",
@@ -719,7 +728,8 @@ def run_genesis(cfg, args):
             "bending_stiffness_Nm":float(cfg["material"]["bending_stiffness_Nm"]),
             "mapping":"C10/D1_to_Genesis_E/nu_calibration_proxy_not_equivalence",
             "runtime_shell_constitution":shell_type},
-        "pressure_force":{"active":bool(hook_state["animator_registered"]),
+        "pressure_force":{"active":bool(force_gate),
+            "animator_calls":int(hook_state.get("animator_calls",0)),
             "constitution":"libuipc FiniteElementExternalForce",
             "distribution":"per-triangle p*A*n, one-third to each vertex",
             "units":"N per vertex","gas_side":"membrane_faces_only",
@@ -764,8 +774,9 @@ def main():
     args = ap.parse_args()
     cfg = load_config(args.config)
     if args.selfcheck:
-        print(json.dumps(selfcheck(cfg),indent=2,ensure_ascii=False))
-        return 0
+        check = selfcheck(cfg)
+        print(json.dumps(check,indent=2,ensure_ascii=False))
+        return 0 if check.get("pass",False) and check.get("runtime_force_probe",{}).get("status")=="PASS" else 2
     run_genesis(cfg,args)
     return 0
 
