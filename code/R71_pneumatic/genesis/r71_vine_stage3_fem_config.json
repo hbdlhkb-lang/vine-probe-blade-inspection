@@ -95,7 +95,7 @@
     "triangle_level_ccd": "deferred; particle collision is not triangle CCD",
     "diagnostic_policy": "continue_to_requested_duration; any residual fails contact acceptance and requires visual penetration review",
     "contact_d_hat": {
-      "thickness_ratio": 0.4,
+      "thickness_ratio": 0.4166666666666667,
       "derived_from": "geometry.film_thickness_m",
       "classification": "contact_envelope_resolution_proxy_not_physical_material_parameter",
       "allowed_ratio_range": [
