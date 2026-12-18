@@ -157,18 +157,37 @@ def gas_state(cfg, mass_kg, volume_m3):
             "Q_free_air_L_min": q_l_min, "mdot_kg_s": rho*q_m3_s,
             "rho_ambient_kg_m3": rho}
 
-def find_lip_x(positions, cfg, previous_lip_x=None):
+def identify_initial_lip_indices(rest_positions, cfg):
+    """Freeze particle IDs on the initial distal lip ring; never reselect by radius."""
     g = cfg["geometry"]
-    mid = float(g["natural_radius_m"]) - float(g["lip_radius_m"])
-    band = float(cfg["contact"]["lip_radius_band_m"])
-    radius = np.linalg.norm(positions[:, 1:3], axis=1)
-    mask = np.abs(radius - mid) <= band
-    if previous_lip_x is not None:
-        mask &= positions[:, 0] >= previous_lip_x - 3*float(g["lip_radius_m"])
-    candidates = positions[mask, 0]
-    if len(candidates) < 3:
-        raise RuntimeError("Cannot identify current U-fold lip ring from particles")
-    return float(np.percentile(candidates, 95.0))
+    expected_tip_x = float(g["outer_wall_length_m"]) + float(g["initial_lip_curvature_radius_m"])
+    x = np.asarray(rest_positions, dtype=np.float64)[:, 0]
+    x_max = float(np.max(x))
+    # Genesis' remeshed cloth particles lie on the input midsurface. Select the
+    # distal-most initial ring using an axial threshold, then retain those IDs.
+    tol = max(1e-7, 0.02 * float(cfg["resolution"]["particle_size_mm"]) / 1000.0)
+    indices = np.flatnonzero(x >= max(expected_tip_x, x_max) - tol)
+    if len(indices) < 3:
+        # Robust fallback for small remesh-coordinate offsets: retain the
+        # particles closest to the expected distal tip, not a moving radius band.
+        distance = np.abs(x - expected_tip_x)
+        cutoff = float(np.partition(distance, min(2, len(distance)-1))[min(2, len(distance)-1)])
+        indices = np.flatnonzero(distance <= cutoff + 1e-10)
+    if len(indices) < 3:
+        raise RuntimeError(
+            f"Cannot identify initial distal lip ring: {len(indices)} particles; "
+            f"expected_tip_x={expected_tip_x:.6g}, x_max={x_max:.6g}"
+        )
+    return indices.astype(np.int64, copy=False)
+
+
+def find_lip_x(positions, lip_indices):
+    """Track the same initial lip-ring particles throughout the simulation."""
+    p = np.asarray(positions, dtype=np.float64)
+    idx = np.asarray(lip_indices, dtype=np.int64)
+    if idx.size < 3 or np.max(idx) >= len(p):
+        raise RuntimeError("Initial lip particle IDs are invalid for current particle array")
+    return float(np.median(p[idx, 0]))
 
 def diameter_metrics(positions, cfg, lip_x):
     g = cfg["geometry"]
@@ -282,6 +301,10 @@ def run_genesis(cfg, args):
     s1, initial_mesh = build_initial_mesh(cfg)
     particle_size = float(cfg["resolution"]["particle_size_mm"])/1000
     dt = float(cfg["time"]["dt_s"])
+    substeps = int(cfg["solver"]["substeps"])
+    if substeps < 1:
+        raise ValueError("solver.substeps must be >= 1")
+    solver_dt = dt / substeps
     duration = float(args.duration_s if args.duration_s is not None else cfg["time"]["duration_s"])
     steps = int(round(duration/dt))
     if abs(steps*dt-duration) > 1e-10:
@@ -293,9 +316,10 @@ def run_genesis(cfg, args):
     write_obj(obj_path, initial_mesh.vertices, initial_mesh.faces)
 
     gs.init(backend=gs.gpu if args.gpu else gs.cpu, logging_level="warning")
-    sim_options = gs.options.SimOptions(dt=dt, substeps=1)
+    zero_gravity = (0.0, 0.0, 0.0)
+    sim_options = gs.options.SimOptions(dt=dt, substeps=substeps, gravity=zero_gravity)
     pbd_options = gs.options.PBDOptions(
-        dt=dt, gravity=(0.0, 0.0, 0.0), particle_size=particle_size,
+        dt=solver_dt, gravity=zero_gravity, particle_size=particle_size,
         max_stretch_solver_iterations=int(cfg["solver"]["max_stretch_solver_iterations"]),
         max_bending_solver_iterations=int(cfg["solver"]["max_bending_solver_iterations"]),
         hash_grid_cell_size=float(cfg["solver"]["hash_grid_cell_size_m"]),
@@ -344,13 +368,22 @@ def run_genesis(cfg, args):
     root_idx = root_ring
     cloth.fix_particles(root_idx)
 
-    pressure_faces, _, initial_div = close_for_audit(rest, faces, s1, cfg)
-    rest_area, _, _ = s1.triangle_geometry(rest, pressure_faces)
-    particle_mass = float(np.sum(rest_area))*float(cfg["material"]["rho_area_kg_m2"])/len(rest)
+    membrane_faces, virtual_closed_faces, initial_div = close_for_audit(rest, faces, s1, cfg)
+    # The virtual annulus exists only in virtual_closed_faces for divergence
+    # volume. Pressure traction is intentionally evaluated on membrane_faces.
+    if len(membrane_faces) != len(faces):
+        raise RuntimeError("Pressure faces unexpectedly include virtual closure triangles")
+    rest_area, _, _ = s1.triangle_geometry(rest, membrane_faces)
+    estimated_uniform_mass = float(np.sum(rest_area))*float(cfg["material"]["rho_area_kg_m2"])/len(rest)
+    # Use Genesis' own per-particle mass computed by PBD2DEntity.sample():
+    # _particle_mass = (remeshed surface area * cloth rho) / particle count.
+    particle_mass = float(getattr(cloth, "_particle_mass", float("nan")))
     if particle_mass <= 0 or not math.isfinite(particle_mass):
-        raise RuntimeError("Invalid particle mass inferred from remeshed area")
+        raise RuntimeError("Genesis cloth._particle_mass is unavailable or invalid")
+    mass_ratio = particle_mass / estimated_uniform_mass if estimated_uniform_mass > 0 else float("nan")
 
-    lip_x0 = find_lip_x(rest, cfg)
+    lip_indices = identify_initial_lip_indices(rest, cfg)
+    lip_x0 = find_lip_x(rest, lip_indices)
     lip_x, previous_lip = lip_x0, lip_x0
     v0 = float(cfg["gas"]["V0_m3"])
     volume = axial_control_volume(cfg, lip_x, lip_x0)
@@ -380,14 +413,14 @@ def run_genesis(cfg, args):
                          "minimum_nonlocal_distance_mm":"","contact_audit_status":"INITIAL"})
         for step in range(1, steps+1):
             current = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
-            accel = pressure_acceleration(current, pressure_faces, pressure_pa, particle_mass, s1)
+            accel = pressure_acceleration(current, membrane_faces, pressure_pa, particle_mass, s1)
             buf = np.zeros((capacity,3), dtype=gs.np_float)
             buf[:len(accel)] = accel.astype(gs.np_float, copy=False)
             accel_field.from_numpy(buf)
             scene.step()
 
             current = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
-            lip_x = find_lip_x(current, cfg, previous_lip)
+            lip_x = find_lip_x(current, lip_indices)
             increment = lip_x-previous_lip
             if increment < -float(cfg["contact"]["lip_monotonic_tolerance_m"]):
                 negative_lip_steps += 1
@@ -431,7 +464,7 @@ def run_genesis(cfg, args):
 
     elapsed = time.perf_counter()-start_time
     final = to_numpy(cloth.get_particles_pos()).astype(np.float64, copy=False)
-    final_lip = find_lip_x(final,cfg,previous_lip)
+    final_lip = find_lip_x(final,lip_indices)
     final_volume = axial_control_volume(cfg,final_lip,lip_x0)
     try: _, _, final_div = close_for_audit(final,faces,s1,cfg)
     except Exception: final_div = float("nan")
@@ -447,13 +480,21 @@ def run_genesis(cfg, args):
         "actual_particle_count":int(len(rest)),"classification":"resolution_proxy"},
       "leakage_modeled":False,
       "gas_csv_status":"PENDING_LOCAL: generated audit CSV still requires user inspection",
-      "time":{"dt_s":dt,"duration_requested_s":duration,"steps_requested":steps,
+      "time":{"dt_s":dt,"substeps_per_scene_step":substeps,"solver_substep_dt_s":solver_dt,
+        "duration_requested_s":duration,"steps_requested":steps,
         "steps_completed":min(steps,step),"elapsed_wall_s":elapsed},
       "material":{"stretch_compliance":float(cfg["material"]["stretch_compliance"]),
         "classification":"resolution_proxy_calibration_not_C10_D1_recovery",
-        "rho_area_kg_m2":float(cfg["material"]["rho_area_kg_m2"])},
+        "rho_area_kg_m2":float(cfg["material"]["rho_area_kg_m2"]),
+        "genesis_particle_mass_kg":particle_mass,
+        "area_uniform_mass_estimate_kg":estimated_uniform_mass,
+        "genesis_to_area_estimate_mass_ratio":mass_ratio,
+        "mass_source":"cloth._particle_mass from Genesis PBD2DEntity.sample"},
       "geometry":{"open_tip_no_cap":True,"continuous_single_surface":True,
         "root_virtual_annulus":"volume_audit_only_no_pressure_force",
+        "pressure_force_surface":"membrane_faces_only_excludes_virtual_annulus",
+        "lip_tracking":"fixed initial distal lip particle IDs; median current x",
+        "lip_particle_count":int(len(lip_indices)),
         "lip_x0_m":lip_x0,"lip_x_final_m":final_lip,
         "lip_growth_mm":(final_lip-lip_x0)*1000,
         "negative_lip_increment_steps":negative_lip_steps,**final_metrics},
