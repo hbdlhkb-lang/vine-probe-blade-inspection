@@ -279,7 +279,7 @@ def diameter_metrics(positions, cfg, lip_x, outer_indices, tail_indices):
     }
 
 
-def contact_audit(rest_positions, current_positions, particle_size_m, chunk_size=16):
+def contact_audit(rest_positions, current_positions, contact_distance_m, topology_exclusion_distance_m, chunk_size=16):
     """Bounded-memory nonlocal particle audit; never materializes all query pairs.
 
     Query results are processed in small point batches. Pair distances are
@@ -296,8 +296,11 @@ def contact_audit(rest_positions, current_positions, particle_size_m, chunk_size
     if rest.shape != current.shape or rest.ndim != 2 or rest.shape[1] != 3:
         raise ValueError("Rest/current particle arrays must have identical (N,3) shape")
     tree = cKDTree(current)
-    threshold = particle_size_m * (1.0 - 1e-3)
-    rest_threshold2 = particle_size_m * particle_size_m * (1.0 + 1e-9)
+    threshold = float(contact_distance_m) * (1.0 - 1e-3)
+    rest_exclusion = float(topology_exclusion_distance_m)
+    if threshold <= 0.0 or rest_exclusion <= 0.0:
+        raise ValueError("Contact audit distances must be positive")
+    rest_threshold2 = rest_exclusion * rest_exclusion * (1.0 + 1e-9)
     unresolved, minimum, candidates_examined = 0, float("inf"), 0
     n = len(current)
     for start in range(0, n, max(1, int(chunk_size))):
@@ -322,6 +325,8 @@ def contact_audit(rest_positions, current_positions, particle_size_m, chunk_size
     return {"status": "PASS" if unresolved == 0 else "CONTACT_RESIDUAL",
             "unresolved_nonlocal_pairs": unresolved,
             "candidate_pairs_examined": candidates_examined,
+            "contact_distance_threshold_mm": float(contact_distance_m) * 1000.0,
+            "topology_exclusion_distance_mm": float(topology_exclusion_distance_m) * 1000.0,
             "audit_chunk_size": max(1, int(chunk_size)),
             "pair_storage": "bounded_per_particle_batches_no_global_pair_set",
             "minimum_nonlocal_distance_mm": None if minimum == float("inf") else minimum*1000,
@@ -798,7 +803,7 @@ def run_genesis(cfg, args):
                     pressure_limit_exceeded = True
             contact_label = ""
             if step%audit_stride==0 or step==steps:
-                last_contact = contact_audit(rest,current,particle_size)
+                last_contact = contact_audit(rest,current,contact_d_hat_m,particle_size)
                 contact_label = last_contact["status"]
                 try: _,_,last_div = close_for_audit(current,faces,s1,cfg)
                 except Exception: last_div=float("nan"); contact_label += ";DIVERGENCE_AUDIT_INVALID"
