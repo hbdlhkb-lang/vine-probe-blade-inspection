@@ -485,7 +485,8 @@ def run_genesis(cfg, args):
     negative_lip_steps, nonnegative_lip_steps, pressure_limit_exceeded = 0, 0, False
     initial_tail_span_mm = float(np.ptp(rest[tail_indices, 0])) * 1000.0
     last_contact, last_div, last_metrics = {"status":"NOT_RUN"}, initial_div, diameter_metrics(rest,cfg,lip_x,outer_indices,tail_indices)
-    audit_history = []
+    audit_history = [{"time_s": 0.0, **last_metrics, "outer_advance_mm": 0.0,
+        "inner_tail_shortening_mm": 0.0, "recruitment_mismatch_mm": 0.0}]
     last_pressure_audit = pressure_force_decomposition(rest, membrane_faces, face_tags, pressure_pa, s1)
     virtual_root_faces = virtual_closed_faces[len(membrane_faces):]
     virtual_root_area_m2 = float(np.sum(s1.triangle_geometry(rest, virtual_root_faces)[0]))
@@ -655,7 +656,9 @@ def run_genesis(cfg, args):
             "reason": "Genesis PBD.Cloth exposes edge stretch/bending constraints, not the frozen C10/D1 membrane constitutive law or a triangle-area XPBD constraint. The iteration increase is only a numerical convergence probe."
         }
     }
-    all_numeric_gates = [od_gate, lip_gate, tail_gate, recruitment_gate, pressure_gate]
+    contact_numeric_gate = (contact_pairs == 0)
+    acceptance["contact_and_visual_penetration"]["particle_contact_gate_pass"] = bool(contact_numeric_gate)
+    all_numeric_gates = [od_gate, lip_gate, tail_gate, recruitment_gate, pressure_gate, contact_numeric_gate]
     result = {
       "stage":"R71_STAGE2_CONTACT",
       "status":"FAIL_OR_PENDING_PHYSICAL_ACCEPTANCE",
