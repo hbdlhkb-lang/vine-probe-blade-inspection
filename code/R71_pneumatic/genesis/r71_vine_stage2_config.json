@@ -38,7 +38,7 @@
   "solver": {
     "dt_s": 0.0001,
     "substeps": 5,
-    "max_stretch_solver_iterations": 20,
+    "max_stretch_solver_iterations": 64,
     "max_bending_solver_iterations": 10,
     "hash_grid_cell_size_m": 0.003125,
     "lower_bound_m": [
@@ -51,7 +51,16 @@
       0.06,
       0.06
     ],
-    "particle_field_capacity": 20000
+    "particle_field_capacity": 20000,
+    "numerical_probe": {
+      "purpose": "increase convergence effort without changing frozen gas/material/geometry inputs",
+      "max_stretch_solver_iterations": 64,
+      "max_bending_solver_iterations": 10,
+      "substeps": 5,
+      "scene_dt_s": 0.0001,
+      "solver_dt_s": 0.00002,
+      "classification": "numerical_convergence_probe_only_not_C10_D1_membrane_calibration"
+    }
   },
   "time": {
     "dt_s": 0.0001,
@@ -124,5 +133,14 @@
       "SimOptions",
       "PBDOptions"
     ]
+  },
+  "acceptance": {
+    "outer_OD_max_mm": 50,
+    "lip_nonnegative_fraction_min": 0.95,
+    "tail_span_growth_tolerance_mm": 0.5,
+    "recruitment_absolute_tolerance_mm": 1,
+    "recruitment_relative_tolerance": 0.25,
+    "pressure_source": "pump_curve_plus_pV_mRT_only",
+    "contact_visual_review": "required; particle audit is not triangle CCD"
   }
 }
