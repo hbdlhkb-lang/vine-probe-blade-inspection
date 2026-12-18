@@ -1,0 +1,20 @@
+name: R71 Stage 3 FEM static validation
+on:
+  push:
+    branches: [r71-stage3-fem-shell]
+    paths:
+      - "code/R71_pneumatic/genesis/r71_vine_stage3_fem.py"
+      - "code/R71_pneumatic/genesis/r71_vine_stage3_fem_config.json"
+      - ".github/workflows/r71-stage3-fem-static.yml"
+jobs:
+  py_compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: r71-stage3-fem-shell
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile Stage 3 runner
+        run: python -m py_compile code/R71_pneumatic/genesis/r71_vine_stage3_fem.py
