@@ -335,6 +335,7 @@ def selfcheck(cfg):
     initial = gas_state(cfg, rho_air*v0, v0)
     assert abs(initial["p_gauge_Pa"]) < 1e-8
     force_probe = run_ipc_force_probe(cfg)
+    zero_probe = run_zero_load_invariance_probe(cfg,steps=100) if force_probe.get("status")=="PASS" else {"status":"BLOCKED_FORCE_PROBE","pass":False}
     return {
         "mesh_vertices_before_remesh": int(len(mesh.vertices)),
         "mesh_triangles_before_remesh": int(len(mesh.faces)),
@@ -353,7 +354,8 @@ def selfcheck(cfg):
         "divergence_volume_role": "audit_only_never_pressure_feedback",
         "tip_open_no_cap": True,
         "runtime_force_probe": force_probe,
-        "pass": force_probe.get("status") == "PASS",
+        "zero_load_100_step_invariance": zero_probe,
+        "pass": force_probe.get("status") == "PASS" and zero_probe.get("pass",False),
     }
 
 def pressure_nodal_forces(current_positions, faces, pressure_pa, s1):
@@ -531,6 +533,68 @@ def run_ipc_force_probe(cfg):
                 "external_force_enabled_mask":True,"backend":"Genesis FEM.Cloth + IPCCoupler + libuipc CUDA"}
 
 
+
+def run_zero_load_invariance_probe(cfg, steps=100):
+    """Hard gate: zero pressure/zero gravity preserves all persistent material vertices."""
+    import genesis as gs
+    import uipc
+    _, initial_mesh = build_initial_mesh(cfg)
+    dt = float(cfg["time"]["dt_s"])
+    substeps = int(cfg["solver"]["substeps"])
+    with tempfile.TemporaryDirectory(prefix="r71_stage3_zero_load_") as td:
+        obj_path = Path(td)/"zero_load.obj"
+        write_obj(obj_path, initial_mesh.vertices, initial_mesh.faces)
+        sim = gs.options.SimOptions(dt=dt,substeps=substeps,gravity=(0.0,0.0,0.0))
+        fem = gs.options.FEMOptions(dt=dt/substeps,damping=0.0,use_implicit_solver=False)
+        scene = gs.Scene(sim_options=sim,fem_options=fem,
+                         coupler_options=gs.options.IPCCouplerOptions(),show_viewer=False)
+        state = {"forces":None,"source_positions":None}
+        hook = {"vertex_count":0,"animator_registered":False,"animator_calls":0}
+        restore = install_ipc_surface_force_hook(uipc,state,cfg,hook,pin_root=True)
+        try:
+            cloth = scene.add_entity(
+                material=gs.materials.FEM.Cloth(
+                    E=float(cfg["material"]["E_Genesis_Pa"]),nu=float(cfg["material"]["nu"]),
+                    rho=float(cfg["material"]["rho_kg_m3"]),thickness=float(cfg["material"]["thickness_m"]),
+                    bending_stiffness=float(cfg["material"]["bending_stiffness_Nm"]),
+                    friction_mu=float(cfg["friction"]["mu_self"])),
+                morph=gs.morphs.Mesh(file=str(obj_path),pos=(0.0,0.0,0.0)))
+            scene.build()
+        finally:
+            restore()
+        raw0 = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+        stable_to_raw,_ = _unique_spatial_map(
+            raw0,np.asarray(initial_mesh.vertices),
+            max(0.75*float(cfg["resolution"]["particle_size_mm"])/1000.0,1e-6),
+            "zero-load initial material anchors")
+        rest = raw0[stable_to_raw].copy()
+        lip_ids = identify_initial_lip_indices(rest,cfg)
+        stable_previous = rest.copy()
+        particle_size = float(cfg["resolution"]["particle_size_mm"])/1000.0
+        max_all = max_lip = max_map_error = 0.0
+        for _ in range(int(steps)):
+            raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+            stable,_,err = map_current_to_stable(raw,stable_previous,particle_size)
+            state["source_positions"] = raw.copy()
+            state["forces"] = np.zeros((len(raw),3),dtype=np.float64)
+            scene.step()
+            after_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+            after,_,err2 = map_current_to_stable(after_raw,stable,particle_size)
+            disp = np.linalg.norm(after-rest,axis=1)
+            max_all=max(max_all,float(np.max(disp))*1000.0)
+            max_lip=max(max_lip,float(np.max(disp[lip_ids]))*1000.0)
+            max_map_error=max(max_map_error,err,err2)
+            stable_previous=after
+        passed = max_all < 0.01 and max_lip < 0.01
+        return {"status":"PASS" if passed else "FAIL","steps":int(steps),
+            "pressure_Pa":0.0,"gravity_m_s2":[0.0,0.0,0.0],
+            "max_all_vertex_displacement_mm":max_all,
+            "max_fixed_lip_id_displacement_mm":max_lip,"threshold_mm":0.01,
+            "max_spatial_mapping_error_m":max_map_error,
+            "animator_calls":int(hook.get("animator_calls",0)),
+            "force_buffer_exactly_zero":bool(np.count_nonzero(state["forces"])==0),
+            "pass":bool(passed and np.count_nonzero(state["forces"])==0)}
+
 def run_genesis(cfg, args):
     try:
         import genesis as gs
@@ -577,10 +641,18 @@ def run_genesis(cfg, args):
     finally:
         restore_hook()
 
-    rest = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
-    faces = np.asarray(cloth.surface_triangles,dtype=np.int64)
-    if len(rest) != hook_state["vertex_count"]:
+    raw_rest = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+    faces_raw = np.asarray(cloth.surface_triangles,dtype=np.int64)
+    if len(raw_rest) != hook_state["vertex_count"]:
         raise RuntimeError("FEM vertex count does not match libuipc force hook topology")
+    particle_size = float(cfg["resolution"]["particle_size_mm"])/1000.0
+    stable_to_raw, initial_map_error = _unique_spatial_map(
+        raw_rest,np.asarray(initial_mesh.vertices),max(0.75*particle_size,1e-6),
+        "initial Genesis-to-rest material map")
+    raw_to_stable = np.empty(len(raw_rest),dtype=np.int64)
+    raw_to_stable[stable_to_raw] = np.arange(len(raw_rest),dtype=np.int64)
+    rest = raw_rest[stable_to_raw].copy()
+    faces = raw_to_stable[faces_raw]
     if not hook_state["animator_registered"]:
         raise RuntimeError("Native libuipc pressure animator was not registered")
     (root_idx,_),_ = boundary_rings_for_audit(rest,cfg)
@@ -594,6 +666,7 @@ def run_genesis(cfg, args):
         raise RuntimeError("Initial pressure triangle normals fail gas-side direction audit")
     lip_indices = identify_initial_lip_indices(rest,cfg)
     lip_x0 = find_lip_x(rest,lip_indices)
+    stable_reference_positions = rest.copy()
     previous_lip = lip_x0
     v0 = float(cfg["gas"]["V0_m3"])
     volume = axial_control_volume(cfg,lip_x0,lip_x0)
@@ -602,7 +675,6 @@ def run_genesis(cfg, args):
     mass = rho_air*v0
     gas = gas_state(cfg,mass,volume)
     pressure_pa = gas["p_gauge_Pa"]
-    particle_size = float(cfg["resolution"]["particle_size_mm"])/1000
     audit_stride = int(cfg["contact"]["audit_stride_steps"])
     initial_tail_span_mm = float(np.ptp(rest[tail_indices,0]))*1000
     virtual_root_faces = virtual_closed_faces[len(membrane_faces):]
@@ -631,14 +703,19 @@ def run_genesis(cfg, args):
         writer.writeheader()
         for step in range(steps+1):
             if step>0:
-                current = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
-                nodal_forces = pressure_nodal_forces(current,membrane_faces,pressure_pa,s1)
-                force_state["forces"] = nodal_forces
+                current_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+                current,raw_to_stable,mapping_error = map_current_to_stable(current_raw,stable_reference_positions,particle_size)
+                nodal_stable = pressure_nodal_forces(current,membrane_faces,pressure_pa,s1)
+                force_state["forces"] = nodal_stable[raw_to_stable]
+                force_state["source_positions"] = current_raw.copy()
+                hook_state["last_material_mapping_max_error_m"] = mapping_error
                 calls_before = int(hook_state.get("animator_calls",0))
                 scene.step()
                 if int(hook_state.get("animator_calls",0)) <= calls_before:
                     raise RuntimeError("Native IPC external-force Animator did not execute during scene.step")
-            current = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+            current_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+            current,raw_to_stable,mapping_error = map_current_to_stable(current_raw,stable_reference_positions,particle_size)
+            hook_state["last_material_mapping_max_error_m"] = mapping_error
             lip_x = find_lip_x(current,lip_indices)
             increment = lip_x-previous_lip if step else 0.0
             if step:
@@ -693,11 +770,13 @@ def run_genesis(cfg, args):
                 "minimum_nonlocal_distance_mm":last_contact.get("minimum_nonlocal_distance_mm"),
                 "contact_audit_status":contact_label})
             previous_lip = lip_x
+            stable_reference_positions = current.copy()
             if step and step%1000==0:
                 print(f"step={step}/{steps} t={step*dt:.4f}s lip={lip_x:.6f}m p={pressure_pa/1000:.3f}kPa",flush=True)
 
     elapsed = time.perf_counter()-start
-    final = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+    final_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
+    final,_,final_mapping_error = map_current_to_stable(final_raw,stable_reference_positions,particle_size)
     final_lip = find_lip_x(final,lip_indices)
     final_metrics = diameter_metrics(final,cfg,final_lip,outer_indices,tail_indices)
     final_pressure_audit = pressure_force_decomposition(final,membrane_faces,face_tags,pressure_pa,s1)
@@ -728,7 +807,7 @@ def run_genesis(cfg, args):
             coupler = getattr(candidate,"coupler",None) or getattr(candidate,"_coupler",None)
             if coupler is not None: break
     shell_type = type(getattr(coupler,"_ipc_nks",None)).__name__ if coupler is not None else "UNKNOWN"
-    material_model_gate = ("NeoHookean" in shell_type)
+    material_model_gate = ("StrainLimitingBaraffWitkinShell" in shell_type)
     acceptance = {
         "outer_OD_band_no_ballooning":{"pass":bool(od_gate),"min_OD_mm":od_min,"max_OD_mm":od_max,
             "band_mm":[float(cfg["acceptance"]["outer_OD_min_mm"]),float(cfg["acceptance"]["outer_OD_max_mm"])]},
@@ -747,12 +826,16 @@ def run_genesis(cfg, args):
             "ipc_solver":"IPCCoupler native CCD; visual review remains mandatory"},
         "FEM_constitutive_backend":{"pass":bool(material_model_gate),"runtime_shell_constitution":shell_type,
             "required":"StrainLimitingBaraffWitkinShell","C10_D1_mapping":"calibration_proxy_not_equivalence"},
+        "vertex_identity_mapping":{"pass":bool(mapping_gate),"method":"per-step one-to-one nearest geometric anchors",
+            "max_mapping_error_m":hook_state.get("last_material_mapping_max_error_m"),
+            "initial_mapping_error_m":initial_map_error,"final_mapping_error_m":final_mapping_error},
         "native_pressure_force":{"pass":bool(force_gate),
             "animator_calls":int(hook_state.get("animator_calls",0)),
             "mechanism":"libuipc FiniteElementExternalForce + per-vertex IPC Animator",
             "units":"N per vertex","virtual_root_pressure_force_N":0.0},
     }
-    all_gates = [od_gate,lip_gate,tail_gate,recruit_gate,pressure_gate,contact_gate,material_model_gate,force_gate]
+    mapping_gate = hook_state.get("last_material_mapping_max_error_m",float("inf")) <= max(0.75*particle_size,1e-6)
+    all_gates = [od_gate,lip_gate,tail_gate,recruit_gate,pressure_gate,contact_gate,material_model_gate,force_gate,mapping_gate]
     result = {
         "stage":"R71_STAGE3_FEM_SHELL",
         "status":"PHYSICAL_ACCEPTANCE_PENDING_OR_FAIL",
