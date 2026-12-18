@@ -599,9 +599,60 @@ def run_genesis(cfg, args):
     try: _, _, final_div = close_for_audit(final,faces,s1,cfg)
     except Exception: final_div = float("nan")
     final_metrics = diameter_metrics(final,cfg,final_lip,outer_indices,tail_indices)
+    final_pressure_audit = pressure_force_decomposition(
+        final, membrane_faces, face_tags, pressure_pa, s1)
+    final_tail_span_mm = float(final_metrics["inner_tail_axial_span_mm"])
+    outer_advance_mm = (final_lip-lip_x0)*1000.0
+    inner_tail_shortening_mm = initial_tail_span_mm-final_tail_span_mm
+    recruitment_mismatch_mm = abs(outer_advance_mm-inner_tail_shortening_mm)
+    completed_steps = int(min(steps, step))
+    lip_nonnegative_fraction = nonnegative_lip_steps/max(1, completed_steps)
+    od_values = [float(x["outer_OD_mm"]) for x in audit_history if x.get("outer_OD_mm") is not None]
+    od_max_mm = max(od_values+[float(final_metrics["outer_OD_mm"])])
+    tail_max_mm = max([float(x["inner_tail_axial_span_mm"]) for x in audit_history]+[final_tail_span_mm])
+    tail_growth_tolerance_mm = float(cfg["acceptance"]["tail_span_growth_tolerance_mm"])
+    od_gate = od_max_mm <= float(cfg["acceptance"]["outer_OD_max_mm"])
+    lip_gate = lip_nonnegative_fraction >= float(cfg["acceptance"]["lip_nonnegative_fraction_min"])
+    tail_gate = tail_max_mm <= initial_tail_span_mm+tail_growth_tolerance_mm
+    recruitment_gate = recruitment_mismatch_mm <= max(
+        float(cfg["acceptance"]["recruitment_absolute_tolerance_mm"]),
+        float(cfg["acceptance"]["recruitment_relative_tolerance"])*max(abs(outer_advance_mm),abs(inner_tail_shortening_mm),1e-9))
+    pressure_gate = (cfg["gas"]["control_volume"] == "V0 + A_cross*(lip_x-lip_x0)"
+                     and cfg["gas"]["state_equation"] == "p_absolute=m*R*T/V"
+                     and cfg["gas"]["divergence_volume_role"] == "audit_only_never_pressure_feedback")
+    contact_pairs = last_contact.get("unresolved_nonlocal_pairs")
+    contact_gate = ("BLOCKED_UNRESOLVED_PARTICLE_PAIRS" if contact_pairs not in (0,None)
+                    else "PENDING_LOCAL_VISUAL_PENETRATION_REVIEW")
+    acceptance = {
+        "outer_OD_no_ballooning": {"pass": bool(od_gate), "max_OD_mm": od_max_mm,
+            "limit_mm": float(cfg["acceptance"]["outer_OD_max_mm"])},
+        "lip_nonnegative_fraction": {"pass": bool(lip_gate), "fraction": lip_nonnegative_fraction,
+            "minimum": float(cfg["acceptance"]["lip_nonnegative_fraction_min"]),
+            "negative_steps": negative_lip_steps, "nonnegative_steps": nonnegative_lip_steps},
+        "inner_tail_span_not_increasing": {"pass": bool(tail_gate),
+            "initial_span_mm": initial_tail_span_mm, "max_span_mm": tail_max_mm,
+            "allowed_growth_mm": tail_growth_tolerance_mm},
+        "material_recruitment_balance": {"pass": bool(recruitment_gate),
+            "outer_advance_mm": outer_advance_mm,
+            "inner_tail_shortening_mm": inner_tail_shortening_mm,
+            "mismatch_mm": recruitment_mismatch_mm},
+        "pressure_from_pump_and_pV_mRT_only": {"pass": bool(pressure_gate),
+            "pump_curve": "Q=max(0,16.5-11.25*p_bar_gauge) L/min",
+            "gas_law": "p_absolute=m*R*T/V_axial",
+            "divergence_volume_feedback": False},
+        "contact_and_visual_penetration": {"status": contact_gate,
+            "unresolved_nonlocal_pairs": contact_pairs,
+            "triangle_level_CCD": "DEFERRED_NOT_IMPLEMENTED",
+            "visual_review_required": True},
+        "pbd_constitutive_validity": {
+            "status": "BLOCKED_FOR_PHYSICAL_ACCEPTANCE",
+            "reason": "Genesis PBD.Cloth exposes edge stretch/bending constraints, not the frozen C10/D1 membrane constitutive law or a triangle-area XPBD constraint. The iteration increase is only a numerical convergence probe."
+        }
+    }
+    all_numeric_gates = [od_gate, lip_gate, tail_gate, recruitment_gate, pressure_gate]
     result = {
       "stage":"R71_STAGE2_CONTACT",
-      "status":"GENESIS_RUN_COMPLETED_PENDING_ENGINEERING_REVIEW",
+      "status":"FAIL_OR_PENDING_PHYSICAL_ACCEPTANCE",
       "genesis_version":getattr(gs,"__version__","unknown"),
       "not_claimable":list(cfg["claims"]["not_claimable"]),
       "resolution_proxy":{"particle_size_mm":particle_size*1000,
@@ -623,11 +674,20 @@ def run_genesis(cfg, args):
       "geometry":{"open_tip_no_cap":True,"continuous_single_surface":True,
         "root_virtual_annulus":"volume_audit_only_no_pressure_force",
         "pressure_force_surface":"membrane_faces_only_excludes_virtual_annulus",
-        "lip_tracking":"fixed initial distal lip particle IDs; median current x",
+        "pressure_face_decomposition_initial_1kPa":initial_pressure_audit,
+        "pressure_face_decomposition_final":final_pressure_audit,
+        "material_face_tags":{"0":"outer","1":"lip","2":"inner_tail"},
+        "virtual_root_annulus":{"area_m2":virtual_root_area_m2,"pressure_force_N":0.0},
+        "lip_tracking":"fixed initial distal lip candidate IDs (>=20); median current x",
         "lip_particle_count":int(len(lip_indices)),
         "lip_x0_m":lip_x0,"lip_x_final_m":final_lip,
         "lip_growth_mm":(final_lip-lip_x0)*1000,
-        "negative_lip_increment_steps":negative_lip_steps,**final_metrics},
+        "negative_lip_increment_steps":negative_lip_steps,
+        "nonnegative_lip_increment_fraction":lip_nonnegative_fraction,
+        "outer_advance_mm":outer_advance_mm,
+        "inner_tail_shortening_mm":inner_tail_shortening_mm,
+        "recruitment_mismatch_mm":recruitment_mismatch_mm,
+        "initial_inner_tail_axial_span_mm":initial_tail_span_mm,**final_metrics},
       "gas":{"control_volume":"V0 + pi*R^2*(lip_x-lip_x0)",
         "divergence_volume_role":"audit_only_never_pressure_feedback",
         "V0_m3":v0,"V_axial_final_m3":final_volume,
@@ -637,11 +697,13 @@ def run_genesis(cfg, args):
         "pressure_exceeded_frozen_13_79kPa":pressure_limit_exceeded,
         "pump_curve":"Q=max(0,16.5-11.25*p_bar_gauge) L/min",
         "mass_update":"dm=rho_ambient*Q_free_air*dt","state_equation":"p_abs=m*R*T/V_axial"},
+      "acceptance":acceptance,
+      "acceptance_numeric_gates_pass":bool(all(all_numeric_gates)),
       "contact":{"genesis_native_particle_self_collision":"enabled",
         "contact_audit":last_contact,"triangle_level_CCD":"DEFERRED_NOT_IMPLEMENTED",
         "unresolved_particle_contact_stops_run":bool(cfg["contact"]["stop_on_unresolved_particle_contact"])},
       "files":{"gas_contact_csv":str(csv_path),"initial_mesh_obj":str(obj_path)},
-      "runtime_acceptance":"PENDING_LOCAL_REVIEW: inspect CSV, contact audit, lip monotonicity, OD, tail recruitment and pressure"}
+      "runtime_acceptance":"NOT_CLAIMABLE: numeric gates and local visual review required; Genesis PBD constitutive validity is blocked"}
     Path(args.report).parent.mkdir(parents=True,exist_ok=True)
     Path(args.report).write_text(json.dumps(result,indent=2,ensure_ascii=False,allow_nan=True),encoding="utf-8")
     print(json.dumps(result,indent=2,ensure_ascii=False,allow_nan=True))
