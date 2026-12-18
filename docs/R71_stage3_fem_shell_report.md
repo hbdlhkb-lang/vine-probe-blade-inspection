@@ -39,6 +39,7 @@ The previous implementation treated the numeric index in `cloth.get_verts_pos()`
 - At initialization, current Genesis vertices are matched one-to-one to the frozen Stage 1 rest-geometry anchors by spatial coordinates.
 - The Genesis surface triangle indices are transformed into the same stable rest-anchor ID space.
 - On every step, current Genesis positions are matched one-to-one to the previous stable material positions. Duplicate assignments or anchor drift above 0.75 particle spacing fail closed; no silent index fallback is permitted.
+- The mapped current triangle list is also checked against the frozen rest-mesh triangle adjacency in stable-ID space on every step. A vertex map that is spatially plausible but changes material-neighbor connectivity is rejected.
 - Lip candidates, outer/lip/inner-tail material regions, OD, inner-tail OD/span, recruitment, and pressure face tags all use this same stable ID space.
 - Pressure nodal forces are assembled on the stable-ID surface topology, then mapped back into the current Genesis array order before being passed to the IPC hook.
 - Inside the IPC Animator, live IPC vertex positions are matched one-to-one to the current Genesis source positions. The force vector is reordered into the actual IPC vertex order before writing the native attribute.
