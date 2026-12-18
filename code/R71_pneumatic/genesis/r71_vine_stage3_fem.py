@@ -681,6 +681,7 @@ def run_genesis(cfg, args):
     raw_to_stable = np.empty(len(raw_rest),dtype=np.int64)
     raw_to_stable[stable_to_raw] = np.arange(len(raw_rest),dtype=np.int64)
     rest = raw_rest[stable_to_raw].copy()
+    hook_state["last_material_mapping_max_error_m"] = initial_map_error
     faces = raw_to_stable[faces_raw]
     validate_topology_mapping(faces_raw,raw_to_stable,np.asarray(initial_mesh.faces,dtype=np.int64),"initial Genesis-to-rest topology")
     if not hook_state["animator_registered"]:
@@ -728,7 +729,7 @@ def run_genesis(cfg, args):
         "lip_area_m2","lip_sum_Fx_N","lip_sum_Fradial_N","inner_tail_area_m2",
         "inner_tail_sum_Fx_N","inner_tail_sum_Fradial_N","virtual_root_area_m2",
         "virtual_root_pressure_force_N","unresolved_nonlocal_pairs",
-        "minimum_nonlocal_distance_mm","contact_audit_status"]
+        "minimum_nonlocal_distance_mm","contact_audit_status","material_mapping_max_error_m","force_mapping_max_error_m"]
     start = time.perf_counter()
     with csv_path.open("w",newline="",encoding="utf-8") as stream:
         writer = csv.DictWriter(stream,fieldnames=columns)
@@ -805,7 +806,9 @@ def run_genesis(cfg, args):
                 "virtual_root_area_m2":virtual_root_area_m2,"virtual_root_pressure_force_N":0.0,
                 "unresolved_nonlocal_pairs":last_contact.get("unresolved_nonlocal_pairs"),
                 "minimum_nonlocal_distance_mm":last_contact.get("minimum_nonlocal_distance_mm"),
-                "contact_audit_status":contact_label})
+                "contact_audit_status":contact_label,
+                "material_mapping_max_error_m":hook_state.get("last_material_mapping_max_error_m"),
+                "force_mapping_max_error_m":hook_state.get("last_force_mapping_max_error_m","")})
             previous_lip = lip_x
             stable_reference_positions = current.copy()
             if step and step%1000==0:
