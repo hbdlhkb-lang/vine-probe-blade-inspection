@@ -110,9 +110,24 @@ class QPProblem:
     shape: tuple[int, int]
 
 
+def pressure_dependent_wrinkling_moment(theta_rad: float, p_gauge_pa: float,
+                                        k0_nm_per_rad: float,
+                                        alpha_per_pa: float) -> float:
+    """Phenomenological pressure-softened wrinkling moment; calibration required.
+
+    M = k0/(1 + alpha*p_gauge)*theta. This is an explicit tunable closure,
+    not a parameter set imported from DiffVineSimPy and not calibrated for C10.
+    """
+    if min(k0_nm_per_rad, alpha_per_pa, p_gauge_pa) < 0:
+        raise ValueError("moment parameters and gauge pressure must be non-negative")
+    return (k0_nm_per_rad / (1.0 + alpha_per_pa * p_gauge_pa)) * theta_rad
+
+
 def assemble_chain_qp(nodes_m: np.ndarray, dt_s: float, growth_rate: float,
                       bending_weight: float = 2.0e-3,
-                      contact_clearance_m: float = 0.0) -> QPProblem:
+                      contact_clearance_m: float = 0.0,
+                      pressure_gauge_pa: float = 0.0,
+                      wrinkling_alpha_per_pa: float = 0.0) -> QPProblem:
     """Build one implicit chain step; growth is constrained along current tip tangent.
 
     The chain's current geometry determines the growth direction. No future
@@ -126,6 +141,10 @@ def assemble_chain_qp(nodes_m: np.ndarray, dt_s: float, growth_rate: float,
     if not np.all(np.isfinite(x)) or dt_s <= 0 or growth_rate < 0:
         raise ValueError("invalid chain state, timestep, or growth rate")
     n = x.shape[0]
+    if pressure_gauge_pa < 0 or wrinkling_alpha_per_pa < 0:
+        raise ValueError('pressure and wrinkling coefficient must be non-negative')
+    # alpha=0 is the neutral, un-calibrated default rather than a physical fit.
+    k_eff = bending_weight / (1.0 + wrinkling_alpha_per_pa * pressure_gauge_pa)
     dof = 3 * n
     # Objective: stay near the previous configuration, with discrete curvature penalty.
     H = np.eye(dof, dtype=float)
@@ -136,7 +155,7 @@ def assemble_chain_qp(nodes_m: np.ndarray, dt_s: float, growth_rate: float,
             row[3*(i-1)+axis] = 1.0
             row[3*i+axis] = -2.0
             row[3*(i+1)+axis] = 1.0
-            H += bending_weight * np.outer(row, row)
+            H += k_eff * np.outer(row, row)
     # Inextensible segment constraints: preserve all segment lengths.
     rows, rhs = [], []
     # The distal segment is the growth coordinate and is constrained below;
