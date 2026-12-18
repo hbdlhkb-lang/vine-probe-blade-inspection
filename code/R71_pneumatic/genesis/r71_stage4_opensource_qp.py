@@ -69,27 +69,28 @@ def annular_tip_area(r_outer_m: float, r_inner_m: float) -> float:
     return math.pi * (r_outer_m**2 - r_inner_m**2)
 
 
-def gas_mass_update(state: GasState, dt_s: float, a_gas_m2: float,
+def gas_mass_update(state: GasState, dt_s: float, volume_new_m3: float,
                     p_gauge_for_pump_pa: float | None = None) -> GasState:
-    """Isothermal free-air mass inflow and ideal-gas pressure update.
+    """Isothermal free-air mass inflow with independently supplied gas volume.
 
-    The pump curve is evaluated at the supplied/current gauge pressure.
-    The gas volume grows by A_gas*dL. Leakage is not modeled.
+    IMPORTANT: volume_new_m3 must come from the pneumatic control-volume model,
+    not be back-computed as A_gas*dL using the growth-rate equation above.
+    If one sets dV/dt=A_gas*dL/dt and uses the same free-air mass flow, the
+    ideal-gas pressure derivative cancels identically and pressure cannot build.
+    The pressure/growth coupling therefore needs an independent reservoir,
+    plenum, or measured pressure state. This function exposes that boundary.
     """
     if dt_s < 0 or not math.isfinite(dt_s):
         raise ValueError("dt_s must be finite and non-negative")
+    if volume_new_m3 <= 0 or not math.isfinite(volume_new_m3):
+        raise ValueError("new gas volume must be finite and positive")
     p_g = state.p_gauge_pa if p_gauge_for_pump_pa is None else p_gauge_for_pump_pa
     q_free = q_free_air_m3_s(p_g)
     rho_ambient = P_ATM / (R_AIR * T_GAS)
     dm = rho_ambient * q_free * dt_s
-    dlength = growth_rate_m_s(p_g, a_gas_m2) * dt_s
-    volume = state.volume_m3 + a_gas_m2 * dlength
     mass = state.mass_kg + dm
-    if volume <= 0:
-        raise ValueError("gas control volume must remain positive")
-    p_abs = mass * R_AIR * T_GAS / volume
-    return GasState(mass, volume, p_abs)
-
+    p_abs = mass * R_AIR * T_GAS / volume_new_m3
+    return GasState(mass, volume_new_m3, p_abs)
 
 def initial_gas_state(volume_m3: float, p_absolute_pa: float = P_ATM) -> GasState:
     if volume_m3 <= 0 or p_absolute_pa <= 0:
@@ -247,7 +248,7 @@ def selfcheck() -> dict:
     a_tip = annular_tip_area(0.02425, 0.01825)
     checks["tip_area_distinct_from_gas_area"] = not math.isclose(a_tip, a_gas)
     state = initial_gas_state(1.5e-3)
-    updated = gas_mass_update(state, 0.01, a_gas, 0.0)
+    updated = gas_mass_update(state, 0.01, state.volume_m3 * 0.99, 0.0)
     checks["gas_mass_non_decreasing"] = updated.mass_kg >= state.mass_kg
     # The assembled constraints contain no scripted time/path array or vertex setter.
     nodes = np.array([[0., 0., 0.], [0.1, 0., 0.], [0.2, 0., 0.]])
