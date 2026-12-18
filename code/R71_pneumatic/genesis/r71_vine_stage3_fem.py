@@ -1000,7 +1000,7 @@ def run_genesis(cfg, args):
         "dV_m3","gas_pressure_work_J","gas_pressure_work_full_bore_counterfactual_J",
         "lip_axial_force_work_J","lip_pressure_vector_work_J","outer_pressure_work_J",
         "inner_tail_pressure_work_J","total_pressure_surface_work_J","pressure_work_balance_residual_J",
-        "stretch_energy_estimate_J","bending_energy_estimate_J","elastic_energy_estimate_J"]
+        "gas_vs_lip_axial_work_residual_J","stretch_energy_estimate_J","bending_energy_estimate_J","elastic_energy_estimate_J"]
     start = time.perf_counter()
     with csv_path.open("w",newline="",encoding="utf-8") as stream:
         writer = csv.DictWriter(stream,fieldnames=columns)
@@ -1013,7 +1013,8 @@ def run_genesis(cfg, args):
                 "gas_pressure_work_full_bore_counterfactual_J":0.0,
                 "lip_axial_force_work_J":0.0,"lip_pressure_vector_work_J":0.0,
                 "outer_pressure_work_J":0.0,"inner_tail_pressure_work_J":0.0,
-                "total_pressure_surface_work_J":0.0,"pressure_work_balance_residual_J":0.0}
+                "total_pressure_surface_work_J":0.0,"pressure_work_balance_residual_J":0.0,
+                    "gas_vs_lip_axial_work_residual_J":0.0}
             if step>0:
                 current_raw = to_numpy(cloth.get_verts_pos()).astype(np.float64,copy=False)
                 current,raw_to_stable,mapping_error = map_current_to_stable(
@@ -1056,7 +1057,8 @@ def run_genesis(cfg, args):
                     "lip_axial_force_work_J":lip_axial_work,"lip_pressure_vector_work_J":lip_vector_work,
                     "outer_pressure_work_J":outer_work,"inner_tail_pressure_work_J":tail_work,
                     "total_pressure_surface_work_J":surface_work,
-                    "pressure_work_balance_residual_J":gas_work-surface_work}
+                    "pressure_work_balance_residual_J":gas_work-surface_work,
+                    "gas_vs_lip_axial_work_residual_J":gas_work-lip_axial_work}
                 cumulative_gas_work += gas_work
                 cumulative_surface_work += surface_work
                 if increment < -float(cfg["contact"]["lip_monotonic_tolerance_m"]):
@@ -1126,7 +1128,7 @@ def run_genesis(cfg, args):
                     "step","time_s","lip_x_m","lip_increment_m","p_applied_Pa","p_gauge_Pa",
                     "dV_m3","gas_pressure_work_J","lip_axial_force_work_J",
                     "total_pressure_surface_work_J","pressure_work_balance_residual_J",
-                    "stretch_energy_estimate_J","bending_energy_estimate_J","elastic_energy_estimate_J",
+                    "gas_vs_lip_axial_work_residual_J","stretch_energy_estimate_J","bending_energy_estimate_J","elastic_energy_estimate_J",
                     "material_mapping_max_error_m","force_mapping_max_error_m")})
             previous_lip = lip_x
             stable_reference_positions = current.copy()
@@ -1271,6 +1273,7 @@ def run_genesis(cfg, args):
             "cumulative_gas_pressure_work_J":cumulative_gas_work,
             "cumulative_pressure_surface_work_J":cumulative_surface_work,
             "cumulative_work_balance_residual_J":cumulative_gas_work-cumulative_surface_work,
+            "work_balance_note":"gas-vs-total-surface residual also includes radial pressure work; use gas_vs_lip_axial_work_residual_J for the axial projected-area consistency check",
             "final_stretch_energy_estimate_J":energy_audit["stretch_energy_estimate_J"],
             "final_bending_energy_estimate_J":energy_audit["bending_energy_estimate_J"],
             "final_elastic_energy_estimate_J":energy_audit["elastic_energy_estimate_J"],
