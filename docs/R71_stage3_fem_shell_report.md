@@ -101,3 +101,29 @@ This commit contains the code/config/report corrections. The repository environm
 - that step 0/step 1 lip continuity has been demonstrated.
 
 The run remains `NOT_CLAIMABLE` until the user supplies the local selfcheck JSON and the 1.5 s CSV/JSON. Keep `not_claimable`, `resolution_proxy`, `leakage_modeled=false`, and `gas_csv_status=PENDING_LOCAL` in the runtime report.
+
+
+## IPC contact activation distance
+
+The runner derives `contact_d_hat` from the frozen film thickness using
+`contact.contact_d_hat.thickness_ratio`. The current default ratio is 0.4,
+so for a 0.12 mm film the derived value is 0.048 mm (4.8e-5 m). The allowed
+configuration band is 0.2–0.5 times film thickness. This is an IPC contact
+barrier activation-distance/resolution proxy, **not** a new physical material
+parameter and not a replacement for the shell's physical thickness. The value
+is passed explicitly to `gs.options.IPCCouplerOptions(contact_d_hat=...)`
+in both the production runner and the zero-load invariance probe. Genesis
+documents `contact_d_hat` as the contact distance threshold; its default is
+much larger than this thin membrane's scale, so leaving it unspecified is not
+acceptable for this model.
+
+## Physical acceptance now requires working pressure
+
+The pump/gas gate additionally requires the simulated gauge pressure to reach
+the frozen 13.79 kPa working-pressure target during the requested run. A run
+that completes its requested duration but never reaches the target cannot pass
+the pressure gate. This is independent of the OD, lip advancement, inner-tail
+span, recruitment, contact residual, and material correspondence gates. A
+mapping failure remains a hard stop: do not relax one-to-one correspondence
+tolerances or continue with guessed material IDs to manufacture a pressure
+trace. The local 1.5 s run and its CSV/JSON remain mandatory physical evidence.
