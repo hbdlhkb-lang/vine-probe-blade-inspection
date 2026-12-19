@@ -135,6 +135,7 @@ def main():
     frames_dir = os.path.join(args.out, "frames")
     os.makedirs(frames_dir, exist_ok=True)
     rows = []
+    trajectory_nodes = []  # full 9-node path for downstream geometry audit
     n_steps = int(args.duration / args.dt)
     t0 = time.time()
     grown_x = V.L_INITIAL
@@ -208,6 +209,7 @@ def main():
             rgbs = cam_side.render(rgb=True)[0]
             Image.fromarray((rgbs * 255).astype(np.uint8)).save(
                 os.path.join(frames_dir, f"side_{step:04d}.png"))
+        trajectory_nodes.append(np.asarray(nodes, dtype=float).copy())
         chain_len = float(np.sum(np.linalg.norm(np.diff(nodes, axis=0), axis=1)))
         rows.append({
             "step": step, "time_s": round(t, 4),
@@ -235,7 +237,11 @@ def main():
     with open(os.path.join(args.out, "telemetry.csv"), "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
         w.writeheader(); w.writerows(rows)
+    np.savez_compressed(os.path.join(args.out, "centerline_trajectory.npz"),
+                        nodes=np.asarray(trajectory_nodes, dtype=float))
     report = {
+        "track": "S-v2",
+        "centerline_trajectory_npz": "centerline_trajectory.npz",
         "model": "Genesis 1.6 solver-driven vine structure + real camera imaging",
         "structure": "swept double-wall tube (OD50/ID48.5), open tip, fold lip, inner tail",
         "driver": "gas closure + constrained QP centerline (non-prescribed)",
