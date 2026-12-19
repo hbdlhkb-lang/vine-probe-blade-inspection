@@ -4,7 +4,7 @@
 // Timing pulley/belt below are envelope placeholders; no standard tooth profile is claimed.
 
 $fn = 96;
-part = "reel_core"; // reel_core, flange, bearing_carrier, guide_pulley, pressure_roller, anti_jam, timing_pulley_blank, belt_envelope
+part = "reel_core"; // reel_core, flange, bearing_carrier, guide_pulley, pressure_roller, anti_jam, timing_pulley_blank, belt_envelope, assembly_preview
 
 // Shared reel envelope (mm)
 core_d = 85;
@@ -92,6 +92,18 @@ module timing_pulley_blank() {
         translate([0,0,-0.5]) cylinder(d=provisional_shaft_bore_d,h=timing_face_w+1);
     }
 }
+module assembly_preview() {
+    // Concept-only arrangement. Coordinates are layout placeholders, not a released assembly.
+    translate([0,0,0]) reel_core();
+    translate([0,0,-flange_t]) flange();
+    translate([0,0,core_w]) flange();
+    translate([0,0,-flange_t-8]) bearing_carrier();
+    translate([0,0,core_w+flange_t]) bearing_carrier();
+    translate([96,0,core_w/2-40.1]) guide_pulley();
+    translate([126,0,core_w/2-40.1]) pressure_roller();
+    translate([110,48,core_w/2]) anti_jam();
+    translate([-45,0,core_w/2-timing_face_w/2]) timing_pulley_blank();
+}
 module belt_envelope() {
     // Flat belt loop envelope only; not a toothed belt and not torque-rated.
     linear_extrude(height=belt_width)
@@ -108,4 +120,5 @@ else if (part=="pressure_roller") pressure_roller();
 else if (part=="anti_jam") anti_jam();
 else if (part=="timing_pulley_blank") timing_pulley_blank();
 else if (part=="belt_envelope") belt_envelope();
+else if (part=="assembly_preview") assembly_preview();
 else echo("Unknown part selector");
