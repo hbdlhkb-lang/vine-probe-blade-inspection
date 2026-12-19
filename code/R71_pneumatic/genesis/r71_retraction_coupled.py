@@ -154,7 +154,7 @@ def simulate_coupled_retraction(cfg):
     prov=cfg.get("parameter_provenance",{})
     required_measured=["line_resistance_n","k_pack","mu","plastic_yield_pa",
         "film_thickness_m","spool_inertia_kg_m2","gearbox_ratio","gearbox_efficiency",
-        "gearbox_backlash"]
+        "gearbox_backlash","current_limit_a","voltage_limit_v"]
     evidence={}
     for key in required_measured:
         source=prov.get(key,"MISSING")
