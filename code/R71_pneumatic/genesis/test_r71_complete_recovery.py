@@ -32,6 +32,7 @@ class R71CompleteRecoveryTests(unittest.TestCase):
         self.assertIn("motor",report["components"])
         self.assertIn("gearbox",report["components"])
         self.assertIn("bearing",report["components"])
+        self.assertIn("bearing_carrier",report["components"])
         self.assertIn("driver",report["components"])
         self.assertIn("mcu",report["components"])
         self.assertIn("reel_core",report["components"])
