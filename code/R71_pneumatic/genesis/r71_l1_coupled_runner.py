@@ -55,8 +55,8 @@ def main():
         retract_report["engineering_verdict"]=evaluate({"working_mechanism":wm})
         retract_report["engineering_verdict_status"]=retract_report["engineering_verdict"]["overall_status"]
         out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
-        (out/"r71_retraction_report.json").write_text(json.dumps(retract_report,indent=2,ensure_ascii=False)+"\\n",encoding="utf-8")
-        (out/"r71_retraction_parts.json").write_text(json.dumps(retract_report["parts"],indent=2,ensure_ascii=False)+"\\n",encoding="utf-8")
+        (out/"r71_retraction_report.json").write_text(json.dumps(retract_report,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
+        (out/"r71_retraction_parts.json").write_text(json.dumps(retract_report["parts"],indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
         print(json.dumps({"retraction_status":retract_report["status"],"recovered_m":retract_report["recovered_m"],"ledger_conservation_residual_m":retract_report.get("ledger_conservation_residual_m"),"blocked_reason":retract_report.get("blocked_reason")},ensure_ascii=False))
         return
     missing_cli=[name for name,value in (("--calibration",a.calibration),("--pressure-pa",a.pressure_pa),("--flow-m3-s",a.flow_m3_s),("--onset-pa",a.onset_pa),("--tip-area-m2",a.tip_area_m2)) if value is None]
