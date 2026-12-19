@@ -16,6 +16,7 @@ class SpoolCalibration:
     width_m: Optional[float] = None
     k_pack: Optional[float] = None
     mu: Optional[float] = None
+    capstan_wrap_angle_rad: Optional[float] = None
     plastic_yield_pa: Optional[float] = None
     film_width_m: Optional[float] = None
     film_thickness_m: Optional[float] = None
@@ -80,7 +81,7 @@ def tension_ledger(pressure_pa, pressure_area_m2, state, cal):
     t_res=pressure_pa*pressure_area_m2/2
     t_bend=m_bend/r
     # Capstan: Tout/Tin=exp(mu*theta); report friction increment.
-    t_cap=(t_res+t_bend)*math.expm1(cal.mu*abs(state.theta_rad))
+    t_cap=(t_res+t_bend)*math.expm1(cal.mu*cal.capstan_wrap_angle_rad)
     t_line=t_res+t_bend+t_cap
     inertia=cal.spool_inertia_kg_m2*state.alpha_rad_s2
     tau_required=r*t_line+inertia
@@ -134,7 +135,15 @@ def take_up(state,dt,pressure_pa,pressure_area_m2,cal):
 
 def calibration_template():
     c=SpoolCalibration()
-    return {k:getattr(c,k) for k in c.__dataclass_fields__}
+    data={k:getattr(c,k) for k in c.__dataclass_fields__}
+    data["centerline"]={
+        "node_mass_kg":0.02,"axial_stiffness_n_m":30.0,"bend_stiffness_nm2":0.0001,
+        "damping_n_s_m":0.03,"contact_stiffness_n_m":100.0,"mu_contact":0.2,
+        "gravity_m_s2":9.81,"friction_v0_m_s":0.001,
+        "min_segment_m":0.005,"max_segment_m":0.025}
+    data["wall_y_m"]=None
+    data["wall_z_m"]=None
+    return data
 
 if __name__=="__main__":
     import argparse
