@@ -36,7 +36,7 @@ def simulate_coupled_retraction(cfg):
         "model": "direct drive",
         "ratio": 1.0,
         "efficiency": 1.0,
-        "source_type": "ASSUMPTION",
+        "source_type": "MISSING",
         "doc_ref": None,
         "calibration_run_id": None,
         "max_output_torque_nm": None,
