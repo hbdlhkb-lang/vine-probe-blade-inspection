@@ -1,5 +1,6 @@
 import unittest
 from r71_recovery_mechanism import build_complete_mechanism_report, simulate_recovery_pair
+from r71_retraction_coupled import simulate_coupled_retraction
 
 class R71CompleteRecoveryTests(unittest.TestCase):
     def config(self):
@@ -79,6 +80,18 @@ class R71CompleteRecoveryTests(unittest.TestCase):
         self.assertEqual(geared["controller"]["source_type"],"MISSING")
         self.assertGreater(geared["telemetry"][-1]["tau_margin_motor_nm"],0.0)
         self.assertIsNone(geared["blocked_reason"])
+
+    def test_gearbox_motor_substep_convergence(self):
+        base=self.config()
+        base.update({"gearbox_model":"maxon_gpx22hp_111_1","kp_v_per_m":0.1,
+                     "ki_v_per_m_s":50.0,"kd_v_s_per_m":0.0})
+        coarse=dict(base);coarse["motor_substeps_per_step"]=50
+        fine=dict(base);fine["motor_substeps_per_step"]=100
+        a=simulate_coupled_retraction(coarse)
+        b=simulate_coupled_retraction(fine)
+        self.assertTrue(a["recovery_complete"],a.get("blocked_reason"))
+        self.assertTrue(b["recovery_complete"],b.get("blocked_reason"))
+        self.assertLess(abs(a["recovered_m"]-b["recovered_m"]),2e-6)
 
     def test_gearbox_catalog_is_not_measured_and_missing_backlash_blocks(self):
         report=simulate_recovery_pair(self.config())
