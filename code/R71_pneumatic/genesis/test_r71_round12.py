@@ -12,8 +12,8 @@ class R71Round12Tests(unittest.TestCase):
            "film_width_m":0.0762,"film_thickness_m":0.00046,
            "spool_inertia_kg_m2":0.002,"motor_torque_limit_nm":0.0195,"viscous_drag_nms":0.0},
           "line_resistance_n":0.249,
-          "parameter_provenance":{"line_resistance_n":"MEASURED",
-           "line_resistance_n_doc_ref":"User-provided R11 telemetry sample; tension 0.248-0.249 N",
+          "parameter_provenance":{"line_resistance_n":"MODEL_DERIVED_FROM_PRIOR_RUN",
+           "line_resistance_n_doc_ref":"Prior R11 model telemetry estimate; not a bench measurement (0.248-0.249 N)",
            "line_resistance_n_calibration_run_id":"R11-TELEMETRY-SAMPLE",
            "k_pack":"ASSUMPTION","mu":"ASSUMPTION","plastic_yield_pa":"ASSUMPTION",
            "film_thickness_m":"CATALOG_MANUAL","spool_inertia_kg_m2":"ASSUMPTION",
@@ -50,7 +50,11 @@ class R71Round12Tests(unittest.TestCase):
         r=run_benchmark(steps=20,dt_s=1e-7,n_elements=8)
         self.assertEqual(r["library"],"PyElastica")
         self.assertEqual(r["evidence_level"],"L1-BENCHMARKED")
-        self.assertIn("tip_position_difference_m",r["comparison"])
+        self.assertGreater(abs(r["pyelastica"]["tip_transverse_deflection_m"]),0.0)
+        self.assertGreater(abs(r["r71_l1"]["tip_transverse_deflection_m"]),0.0)
+        self.assertGreater(r["pyelastica"]["max_curvature_1_m"],0.0)
+        self.assertGreater(r["r71_l1"]["max_curvature_1_m"],0.0)
+        print("R71 transverse benchmark: PyElastica tip_y=%.12e m max_kappa=%.12e 1/m; L1 tip_y=%.12e m max_kappa=%.12e 1/m" % (r["pyelastica"]["tip_transverse_deflection_m"],r["pyelastica"]["max_curvature_1_m"],r["r71_l1"]["tip_transverse_deflection_m"],r["r71_l1"]["max_curvature_1_m"]))
         self.assertTrue(r["blind_spots"])
 
 if __name__=="__main__":unittest.main(verbosity=2)
