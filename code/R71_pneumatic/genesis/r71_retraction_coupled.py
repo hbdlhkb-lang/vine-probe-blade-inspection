@@ -99,6 +99,9 @@ def simulate_coupled_retraction(cfg):
         tau_line=r*tension
         tau_motor_load=tau_line/(ratio*eta)
         alpha_motor=(tau_motor-tau_motor_load-viscous*omega_motor)/J_reflected
+        if alpha_motor <= 0.0:
+            blocked_reason="motor torque does not exceed reflected load; torque margin reached zero"
+            break
         alpha_spool=alpha_motor/ratio
         omega_next=max(0.0,state.omega_rad_s+alpha_spool*dt)
         dtheta=0.5*(state.omega_rad_s+omega_next)*dt
