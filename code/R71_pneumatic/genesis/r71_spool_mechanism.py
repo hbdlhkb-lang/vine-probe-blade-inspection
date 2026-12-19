@@ -75,7 +75,7 @@ def tension_ledger(pressure_pa, pressure_area_m2, state, cal):
         return {"status":"BLOCKED","evidence_level":"L1","missing_calibration":sorted(set(missing)),
                 "radius_m":r,"T_residual_N":pressure_pa*pressure_area_m2/2,
                 "T_bend_N":None,"T_capstan_N":None,"T_line_N":None,
-                "inertia_torque_Nm":None,"tau_required_Nm":None,"tau_margin_Nm":None}
+                "inertia_torque_Nm":None,"tau_load_Nm":None,"tau_required_Nm":None,"tau_margin_Nm":None}
     m_bend=cal.plastic_yield_pa*cal.film_width_m*cal.film_thickness_m**2/4
     t_res=pressure_pa*pressure_area_m2/2
     t_bend=m_bend/r
@@ -87,7 +87,7 @@ def tension_ledger(pressure_pa, pressure_area_m2, state, cal):
     return {"status":"SCREENING","evidence_level":"L1","missing_calibration":[],
             "radius_m":r,"M_bend_Nm":m_bend,"T_residual_N":t_res,
             "T_bend_N":t_bend,"T_capstan_N":t_cap,"T_line_N":t_line,
-            "inertia_torque_Nm":inertia,"tau_required_Nm":tau_required,
+            "inertia_torque_Nm":inertia,"tau_load_Nm":r*t_line,"tau_required_Nm":tau_required,
             "tau_margin_Nm":cal.motor_torque_limit_nm-tau_required}
 
 def pay_out(state, requested_length_m, cal):
