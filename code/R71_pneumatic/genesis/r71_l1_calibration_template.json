@@ -1,5 +1,5 @@
 {
- "core_radius_m":0.03,"width_m":null,"k_pack":null,"mu":null,"plastic_yield_pa":null,
+ "core_radius_m":0.03,"width_m":null,"k_pack":null,"mu":null,"capstan_wrap_angle_rad":null,"plastic_yield_pa":null,
  "film_width_m":null,"film_thickness_m":null,"spool_inertia_kg_m2":null,
  "motor_torque_limit_nm":null,"viscous_drag_nms":0.0,"a_wound_m2":0.0000366,
  "source_note":"Only core radius inherited from existing scene. Fill nulls from measurements.",
