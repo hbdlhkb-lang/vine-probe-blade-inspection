@@ -167,7 +167,7 @@ def simulate_coupled_retraction(cfg):
             "position_control":"PI position loop with velocity damping and voltage/current saturation",
             "contact_feedback":"measured line_resistance_n combined with pressure/bending/capstan ledger force"
         },
-        "reproduction_note":"A run without line_resistance_n is BLOCKED. User telemetry samples imply approximately 0.249 N line tension; this must be supplied explicitly with provenance rather than silently hard-coded.",
+        "reproduction_note":"A run without line_resistance_n is BLOCKED. The 0.249 N input is a MODEL_DERIVED_FROM_PRIOR_RUN estimate, not a bench measurement; it must be supplied explicitly with that provenance and cannot clear the evidence gate.",
         "limitations":["L1 lumped electromechanical/reel model only; not material eversion",
             "line resistance is treated as a measured feedback input, not a validated distributed wall-contact law",
             "gearbox backlash and load-dependent efficiency are not modeled",
