@@ -50,7 +50,7 @@ def run_benchmark(length_m=0.30,line_density_kg_m=0.0518,ei_nm2=1e-4,
         gravity_m_s2=0.0,min_segment_m=length_m/n_elements*.5,
         max_segment_m=length_m/n_elements*1.5,max_substeps=50000)
     for _ in range(steps):
-        l1.step(dt_s,tip_force_n,1.0,p)
+        l1.step(dt_s,0.0,1.0,p,tip_force_xyz_n=np.array([0.0,tip_force_n,0.0]))
         l1.positions_m[0,:]=0.0;l1.velocities_m_s[0,:]=0.0
     lp=l1.positions_m
     lseg=np.diff(lp,axis=0);ll=np.linalg.norm(lseg,axis=1);lt=lseg/np.maximum(ll[:,None],1e-15)
@@ -86,9 +86,10 @@ def run_benchmark(length_m=0.30,line_density_kg_m=0.0518,ei_nm2=1e-4,
        "wall_offset_note":"No wall geometry/contact boundary is defined; transverse tip deflection is a centerline proxy, not wall offset.",
        "pyelastica_internal_couple_scale_Nm":float(np.max(np.linalg.norm(couple,axis=0))) if couple is not None else None,
        "r71_l1_bending_moment_proxy_scale_Nm":ei_nm2*(float(np.max(lc)) if lc.size else 0.0),
-       "interpretation":"Same nominal length, line density, EI and tip load. PyElastica has directors/shear/stretch; R71 L1 is position-node Laplacian proxy. Difference is diagnostic, not equivalence."},
+       "interpretation":"Both solvers receive the same +y transverse endpoint force, nominal length, line density and EI, with a clamped root and gravity disabled. PyElastica has directors/shear/stretch; R71 L1 is a position-node Laplacian proxy. Remaining differences are reduced-order/discretization effects, not an axial-versus-transverse load mismatch."},
       "blind_spots":BLIND_SPOTS,
       "limitations":["straight circular rod cantilever only; not a membrane or eversion simulation",
+       "same global +y endpoint force is applied to both models; root is fixed and gravity is disabled in this comparison",
        "no real blade wall contact, friction or winding pack","L1 chain lacks director degrees of freedom",
        "boundary constraints differ in discretization and are not exact model equivalence"]}
 def main():
