@@ -56,9 +56,14 @@ def select_frames(nodes, rows, count):
     high_curv=min(valid,key=lambda i:curvature[i]) if valid else 0
     min_gap=min(range(n),key=lambda i:rows[i]["minimum_wall_gap_m"])
     transition=min(range(n),key=lambda i:abs(i-max(0,int(0.8*n))))
-    picks=[high_curv,min_gap,transition]
-    picks += [int(round(i*(n-1)/max(1,count-1))) for i in range(count)]
-    return sorted(set(picks))[:count]
+    seeds=[]
+    for idx in (high_curv,min_gap,transition):
+        if idx not in seeds:seeds.append(idx)
+    uniform=[int(round(i*(n-1)/max(1,count-1))) for i in range(count)]
+    for idx in uniform:
+        if len(seeds)>=count:break
+        if idx not in seeds:seeds.append(idx)
+    return sorted(seeds[:count])
 
 def mesh_spotcheck(vertices,faces):
     """Use trimesh's available exact self-intersection API; fail closed if unavailable."""
@@ -90,6 +95,7 @@ def main():
     report={"track":"S-v2","geometry":"double-wall swept tube, 180-degree lip and inner tail",
       "expected_vertices_per_frame":V.N_PATH*V.NR,"OD_m":2*V.R_OUT,"ID_m":2*V.R_IN,
       "trajectory_file":os.path.abspath(a.trajectory_npz),"frames":len(rows),"results":rows,
+      "claim_boundary":"仅排除中心线邻近冲突；未排除折返唇网格级自交。精确网格抽检仅覆盖 spotcheck.json 中的 selected_frames_only 帧。",
       "limitations":["centerline_proximity_proxy only screens nonlocal centerline proximity; it does not exclude fold-lip or swept-mesh self-intersection",
         "exact mesh checks, when requested, apply only to selected_frames_only","wall gaps use simplified planes, not full blade CAD",
         "curvature is discrete centerline geometry, not material strain"]}
