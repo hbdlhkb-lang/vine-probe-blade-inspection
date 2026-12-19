@@ -54,5 +54,21 @@ jobs:
           assert h2["integration_boundary"]["current_status"] == "DATA_SCHEMA_ONLY"
           print("H1/H2 contract JSON checks passed")
           PY
+      - name: Smoke-test H2 validator and report provenance manifest
+        run: |
+          python code/R71_pneumatic/genesis/r71_h2_data_check.py --input code/R71_pneumatic/genesis/r71_h2_param_schema.json --out "$RUNNER_TEMP/r71_h2_validation.json"
+          python code/R71_pneumatic/genesis/r71_report_template.py --track S-v2 --run-id github-actions-${GITHUB_RUN_ID} --out "$RUNNER_TEMP/r71_report"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          out = Path(os.environ["RUNNER_TEMP"]) / "r71_report"
+          manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+          assert manifest["source_git_sha"] != "UNKNOWN"
+          assert len(manifest["input"]["sha256"]) == 64
+          validation = json.loads((Path(os.environ["RUNNER_TEMP"]) / "r71_h2_validation.json").read_text(encoding="utf-8"))
+          assert validation["valid"] is True
+          assert validation["solver_rerun_ready"] is False
+          print("H2 schema-only validation and report provenance smoke tests passed")
+          PY
       - name: Run current R71 Cloth audit
         run: python code/R71_pneumatic/genesis/r71_cloth_check.py
