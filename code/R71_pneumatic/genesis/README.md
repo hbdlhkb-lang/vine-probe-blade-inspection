@@ -83,13 +83,13 @@ D:\Genesis\venv\Scripts\python.exe code\R71_pneumatic\genesis\r71_genesis_cloth.
 - **H1**：几何接口、装配和无干涉校验。
 - **H2**：材料/部件实测与 Abaqus 支线；本次 schema 不等于已完成有限元。
 
-主线学术定位：基于集中参数气体闭合与约束中心线优化的藤蔓式管体系统级运动学/准静态包络仿真，包含双层扫掠几何与 Genesis 虚拟相机；非材料级 FEM，不声称逐点材料外翻。回收模型按代码实际实现标注为运动学或简化电机 mock。
+主线学术定位：基于集中参数气体闭合与约束中心线优化的藤蔓式管体系统级运动学/准静态包络仿真，包含双层扫掠几何与 Genesis 虚拟相机；非材料级 FEM，不声称逐点材料外翻。回收模型为集中参数直流电机动力学真解算（电压/电流/转矩/线速度/张力逐步求解，卷筒转角由电机状态积分）；触发仍按时间分段，张力参数待 H2 台架标定，未含卷筒绕层与齿隙。
 
 ### 新增工具
 
 - r71_h1_geometry_contract.json + r71_h1_clearance_check.py：H1 几何交接与 AABB 无干涉初筛；最终仍需 CAD 原生干涉检查。
 - r71_sensitivity_scan.py：弯曲平滑权重、泵流量扰动、障碍偏心扫描；μ 参数仅登记，当前未耦合中心线优化。
-- r71_geometry_audit.py：输入 NPZ 的 nodes[frame,9,3]（m），审计 960 顶点扫掠几何、曲率、简化壁面间隙和中心线非邻近段距离代理。精确三角网格自交计数未实现时输出 null。
+- r71_geometry_audit.py：输入 NPZ 的 nodes[frame,9,3]（m），审计 960 顶点扫掠几何、曲率、简化壁面间隙和中心线非邻近段距离代理。中心线近邻指标为 proxy；可用 `--spotcheck` 对高曲率/小净空/回收过渡附近的选定帧调用 trimesh 网格自交接口，写 `spotcheck.json`，范围严格为 `selected_frames_only`，不代表全轨迹无自交。
 - r71_h2_param_schema.json：LDPE/TPU 实测数据结构，未知值为 null；不覆盖 code/R71_pneumatic/r71_params_v0_3.json。
 - r71_h2_data_check.py：检查 H2 回填数值和测量溯源，生成校验 JSON；因材料字段尚无经验证的 solver adapter，明确阻止将数据伪装成已应用的一键重跑。
 - r71_report_template.py：生成包含 Boundary/Limitations 的 JSON/Markdown 报告模板。
@@ -104,3 +104,4 @@ python code\R71_pneumatic\genesis\r71_report_template.py --track S-v2 --run-id a
 ~~~
 
 敏感性扫描为 1.0 s 预热后的单步 screening，不等于全时域响应。主 runner 已导出 centerline_trajectory.npz（nodes[frame,9,3]，单位 m），可直接运行几何审计。无 LICENSE 文献仓仅作方法对照，不复制/打包/微改源码。冻结 Thomas 1620 泵曲线、ROS2 暂停和版本不冻结的约束保持不变。
+\n\n## P0/P1 补强说明（2026-12-19）\n\n- **回收动力学**：`r71_vine_system_runner.py` 每个回收步调用 `r71_retraction_motor.step_motor`，电压、电流、转矩、线速度与张力来自电机状态解算；回收量回灌气体体积/质量和中心线更新。触发仍为时间分段，不是物理条件触发；张力待台架标定；未含卷筒绕层/齿隙。\n- **几何 spot-check**：运行 `python .../r71_geometry_audit.py --trajectory-npz ... --out ... --spotcheck --spotcheck-count 5`。`spotcheck.json` 明确标注 `scope=selected_frames_only`；若当前 trimesh 版本缺少自交 API，会记录 UNAVAILABLE/ERROR，不会伪报 PASS。\n- **H2 schema**：增加摩擦副/方向/法向载荷、泄漏测试压力/方法、面密度、爆破位置、起翻判据；仍为 `DATA_SCHEMA_ONLY`，无材料适配器，不触发求解器重跑。\n- **H1**：增加 BOM 来源、质量、质心、300×230×150 mm 包络目标、高度链和采购/打印路径字段；缺项或超限时不 PASS。20 步装配证据见 `r71_h1_assembly_checklist.md`。\n- **报告追溯**：`r71_report_template.py` 生成 `manifest.json`，包含 run-id、Git SHA（无法读取时 UNKNOWN）和 `r71_params_v0_3.json` SHA-256。该 manifest 是追溯记录，不是验收结论。\n\n## 编号与学术边界\n\n仅使用 S-v1/S-v2（系统仿真）与 H1/H2（硬件/部件）双轨编号；不使用未加轨道前缀的 V1/V2 作为混合版本名。无 LICENSE 仓库仅用于 Clean-room 算法/方法对照，不复制、移植或再分发其源码。\n
