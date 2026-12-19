@@ -4,7 +4,7 @@
 // Timing pulley/belt below are envelope placeholders; no standard tooth profile is claimed.
 
 $fn = 96;
-part = "reel_core"; // reel_core, flange, bearing_carrier, guide_pulley, pressure_roller, anti_jam, timing_pulley_blank, belt_envelope, assembly_preview
+part = "reel_core"; // reel_core, flange, bearing_carrier, guide_pulley, pressure_roller, anti_jam, timing_pulley_blank, custom_timing_pulley, custom_belt_segment, belt_envelope, assembly_preview
 
 // Shared reel envelope (mm)
 core_d = 85;
@@ -31,6 +31,11 @@ timing_pitch = 2;
 timing_teeth = 20;
 timing_face_w = 6;
 timing_blank_d = timing_pitch * timing_teeth / 3.141592653589793;
+custom_tooth_height = 0.7; // unvalidated custom profile; not GT2/MISUMI compatible
+custom_tooth_root_width = 1.3;
+custom_tooth_tip_width = 0.8;
+belt_backing_thickness = 1.2;
+belt_segment_length = 40;
 belt_width = 6;
 belt_center_distance = 60; // packaging placeholder only; must be measured in CAD
 
@@ -102,7 +107,35 @@ module assembly_preview() {
     translate([96,0,core_w/2-40.1]) guide_pulley();
     translate([126,0,core_w/2-40.1]) pressure_roller();
     translate([110,48,core_w/2]) anti_jam();
-    translate([-45,0,core_w/2-timing_face_w/2]) timing_pulley_blank();
+    translate([-45,0,core_w/2-timing_face_w/2]) custom_timing_pulley();
+}
+module custom_timing_pulley() {
+    base_r = timing_blank_d/2 - custom_tooth_height;
+    difference() {
+        union() {
+            cylinder(r=base_r,h=timing_face_w);
+            for (i=[0:timing_teeth-1])
+                rotate([0,0,i*360/timing_teeth])
+                    translate([base_r,0,0])
+                        linear_extrude(height=timing_face_w)
+                            polygon(points=[[0,-custom_tooth_root_width/2],
+                                            [custom_tooth_height,-custom_tooth_tip_width/2],
+                                            [custom_tooth_height,custom_tooth_tip_width/2],
+                                            [0,custom_tooth_root_width/2]]);
+        }
+        translate([0,0,-0.5]) cylinder(d=provisional_shaft_bore_d,h=timing_face_w+1);
+    }
+}
+module custom_belt_segment() {
+    // Short straight TPU prototype segment; tooth profile is custom and unvalidated.
+    union() {
+        cube([belt_segment_length,belt_width,belt_backing_thickness]);
+        for (x=[0:timing_pitch:belt_segment_length-timing_pitch])
+            translate([x,0,belt_backing_thickness])
+                rotate([90,0,0]) linear_extrude(height=belt_width)
+                    polygon(points=[[0,0],[custom_tooth_root_width,custom_tooth_height],
+                                    [timing_pitch,0]]);
+    }
 }
 module belt_envelope() {
     // Flat belt loop envelope only; not a toothed belt and not torque-rated.
@@ -119,6 +152,8 @@ else if (part=="guide_pulley") guide_pulley();
 else if (part=="pressure_roller") pressure_roller();
 else if (part=="anti_jam") anti_jam();
 else if (part=="timing_pulley_blank") timing_pulley_blank();
+else if (part=="custom_timing_pulley") custom_timing_pulley();
+else if (part=="custom_belt_segment") custom_belt_segment();
 else if (part=="belt_envelope") belt_envelope();
 else if (part=="assembly_preview") assembly_preview();
 else echo("Unknown part selector");
