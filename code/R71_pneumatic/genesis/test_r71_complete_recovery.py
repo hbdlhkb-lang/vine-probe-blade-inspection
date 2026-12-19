@@ -84,7 +84,10 @@ class R71CompleteRecoveryTests(unittest.TestCase):
         self.assertEqual(geared["parameter_evidence"]["gearbox_ratio"]["source_type"],"CATALOG_MANUAL")
         self.assertEqual(geared["parameter_evidence"]["gearbox_efficiency"]["source_type"],"CATALOG_MANUAL")
         self.assertEqual(geared["parameter_evidence"]["gearbox_backlash"]["source_type"],"MISSING")
+        self.assertEqual(geared["parameter_evidence"]["current_limit_a"]["source_type"],"MISSING")
+        self.assertEqual(geared["parameter_evidence"]["voltage_limit_v"]["source_type"],"MISSING")
         self.assertIn("gearbox_backlash",geared["missing_measured_evidence"])
+        self.assertIn("current_limit_a",geared["missing_measured_evidence"])
         self.assertEqual(report["status"],"BLOCKED")
 
     def test_missing_contact_resistance_blocks_both_scenarios_without_motion(self):
