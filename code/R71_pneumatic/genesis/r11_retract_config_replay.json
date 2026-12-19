@@ -1,0 +1,39 @@
+{
+  "motor_model": "maxon_dcx22l",
+  "current_limit_a": 2,
+  "voltage_limit_v": 12,
+  "target_take_up_m": 0.05,
+  "duration_s": 30,
+  "dt_s": 0.002,
+  "pressure_pa": 0,
+  "pressure_area_m2": 0.00196,
+  "initial_wound_length_m": 1,
+  "spool_calibration": {
+    "core_radius_m": 0.0425,
+    "width_m": 0.085,
+    "k_pack": 0.8,
+    "mu": 0.25,
+    "capstan_wrap_angle_rad": 1.2,
+    "plastic_yield_pa": 2000000,
+    "film_width_m": 0.0762,
+    "film_thickness_m": 0.00046,
+    "spool_inertia_kg_m2": 0.002,
+    "motor_torque_limit_nm": 0.0195,
+    "viscous_drag_nms": 0
+  },
+  "line_resistance_n": 0.249,
+  "parameter_provenance": {
+    "line_resistance_n": "MODEL_DERIVED_FROM_PRIOR_RUN",
+    "line_resistance_n_doc_ref": "Prior R11 model telemetry estimate; not a bench measurement (0.248-0.249 N)",
+    "line_resistance_n_calibration_run_id": "R11-TELEMETRY-SAMPLE",
+    "k_pack": "ASSUMPTION",
+    "mu": "ASSUMPTION",
+    "plastic_yield_pa": "ASSUMPTION",
+    "film_thickness_m": "ASSUMPTION",
+    "spool_inertia_kg_m2": "ASSUMPTION",
+    "gearbox_ratio": "MISSING",
+    "gearbox_efficiency": "MISSING",
+    "gearbox_backlash": "MISSING",
+    "controller_gains_source_type": "MISSING"
+  }
+}
