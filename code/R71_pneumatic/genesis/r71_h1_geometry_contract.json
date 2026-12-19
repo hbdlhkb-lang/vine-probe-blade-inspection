@@ -1,13 +1,30 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "track": "H1",
-  "title": "H1 clean-room geometry handoff contract",
-  "coordinate_system": "Abaqus/robot convention: X=axial, Y=blade height, Z=blade width",
+  "title": "H1 clean-room geometry, BOM and envelope handoff contract",
+  "coordinate_system": "World frame: X=axial/length, Y=height, Z=width",
   "units": "m",
-  "geometry_representation": "axis_aligned_bounding_boxes_world_frame",
+  "target_envelope_m": {
+    "x_length": 0.3,
+    "y_height": 0.23,
+    "z_width": 0.15,
+    "interpretation": "300 × 230 × 150 mm (X × Y × Z)"
+  },
+  "height_chain": {
+    "available_height_m": 0.23,
+    "required_margin_m": 0.005,
+    "source": "project-level envelope target; replace with verified assembly stack-up",
+    "status": "PROVISIONAL"
+  },
+  "procurement": {
+    "primary_path": "QC-104 purchase path; attach supplier quote/part evidence before use",
+    "alternative_path": "3D-printed substitute only after material/process and dimensional inspection are recorded",
+    "selected_path": "UNSELECTED"
+  },
   "components": [
     {
-      "component_id": "REPLACE_WITH_PART_ID",
+      "part_id": "REPLACE_WITH_REAL_PART_ID",
+      "bom_source": "REPLACE_WITH_BOM_REVISION_OR_DRAWING_ID",
       "role": "part_or_subassembly",
       "bbox_min_m": [
         0,
@@ -19,14 +36,17 @@
         0,
         0
       ],
+      "mass_kg": null,
+      "com_world_m": null,
       "source": "CAD export revision / drawing ID"
     }
   ],
   "required_clearance_m": 0.001,
   "limitations": [
+    "Placeholder part ID, zero AABB and null mass/COM are incomplete data, not verified components.",
     "AABB broad-phase only; rotated parts must first be transformed into world coordinates.",
-    "AABB overlap is a conservative flag, not exact CAD interference volume.",
-    "Final acceptance requires CAD-native interference check or validated triangle/B-rep distance."
+    "AABB overlap is conservative; non-overlap is not detailed CAD/B-rep clearance certification.",
+    "Envelope PASS applies only to the union of supplied world-frame AABBs and does not validate missing parts or cable bend radius."
   ],
   "license_boundary": "No source code from unlicensed reference repositories is copied or redistributed."
 }
