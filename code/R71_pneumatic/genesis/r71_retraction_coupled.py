@@ -158,7 +158,7 @@ def simulate_coupled_retraction(cfg):
     evidence={}
     for key in required_measured:
         source=prov.get(key,"MISSING")
-        evidence[key]={"source_type":source if source in ("MEASURED","CATALOG_MANUAL","MODEL_DERIVED_FROM_PRIOR_RUN","ASSUMPTION") else "MISSING",
+        evidence[key]={"source_type":source if source in ("MEASURED","CATALOG_MANUAL","MODEL_DERIVED_FROM_PRIOR_RUN","MISSING") else "MISSING",
             "doc_ref":prov.get(key+"_doc_ref"),"calibration_run_id":prov.get(key+"_calibration_run_id")}
     if gearbox_name:
         evidence["gearbox_ratio"]={"source_type":"CATALOG_MANUAL","doc_ref":gearbox["doc_ref"],"calibration_run_id":None}
