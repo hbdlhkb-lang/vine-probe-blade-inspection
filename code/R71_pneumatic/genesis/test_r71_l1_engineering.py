@@ -250,6 +250,7 @@ class T(unittest.TestCase):
         self.assertEqual(r["ledger_conservation_residual_m"],0.0)
         self.assertGreater(r["telemetry_rows"],0)
         self.assertIn("current_a",r["motor_equations"])
+        print("R71 catalog retraction screening recovered_m=%.9f ledger_residual_m=%.9f status=%s" % (r["recovered_m"], r["ledger_conservation_residual_m"], r["status"]))
 
     def test_reel_part_dimension_chain_and_length_gate(self):
         p=build_part_parameters()
