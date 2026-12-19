@@ -102,4 +102,4 @@ python code\\R71_pneumatic\\genesis\\r71_geometry_audit.py --trajectory-npz out\
 python code\\R71_pneumatic\\genesis\\r71_report_template.py --track S-v2 --run-id actual-run-id
 ~~~
 
-敏感性扫描为 1.0 s 预热后的单步 screening，不等于全时域响应。当前 runner 未导出完整中心线 NPZ，需另行保存 nodes 帧后运行几何审计。无 LICENSE 文献仓仅作方法对照，不复制/打包/微改源码。冻结 Thomas 1620 泵曲线、ROS2 暂停和版本不冻结的约束保持不变。
+敏感性扫描为 1.0 s 预热后的单步 screening，不等于全时域响应。主 runner 已导出 centerline_trajectory.npz（nodes[frame,9,3]，单位 m），可直接运行几何审计。无 LICENSE 文献仓仅作方法对照，不复制/打包/微改源码。冻结 Thomas 1620 泵曲线、ROS2 暂停和版本不冻结的约束保持不变。
