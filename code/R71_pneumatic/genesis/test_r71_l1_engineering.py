@@ -252,6 +252,7 @@ class T(unittest.TestCase):
         self.assertGreater(r["recovered_m"],0.0)
         self.assertAlmostEqual(r["ledger_conservation_residual_m"],0.0,places=12)
         self.assertGreater(r["telemetry_rows"],0)
+        self.assertEqual(r["parameter_evidence"]["line_resistance_n"]["source_type"],"MISSING")
         self.assertIn("current_a",r["motor_equations"])
         print("R71 catalog retraction screening recovered_m=%.9f ledger_residual_m=%.9f status=%s" % (r["recovered_m"], r["ledger_conservation_residual_m"], r["status"]))
 
