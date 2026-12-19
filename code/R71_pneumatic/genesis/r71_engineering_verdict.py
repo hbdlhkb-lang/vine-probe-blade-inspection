@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Eight-gate L1 screening; this tool cannot issue PASS and never promotes BLOCKED."""
+from __future__ import annotations
+import argparse,json
+from pathlib import Path
+PROJECT={"onset_factor":1.2,"motor_torque_factor":2.0,
+         "note":"project-defined screening factors, not GB/ISO/ASME requirements"}
+def evaluate(d):
+    m=d.get("measured",{});eid=m.get("evidence_id")
+    def row(name,val,threshold,formula,required,note,op="ge"):
+        missing=[k for k in required if m.get(k) is None]
+        if val is None or threshold is None or missing:status="BLOCKED"
+        else:status="SCREENING" if ((val>=threshold) if op=="ge" else (val<=threshold)) else "BLOCKED"
+        return {"criterion":name,"status":status,"evidence_level":"L1","value":val,
+                "threshold":threshold,"formula":formula,"missing_evidence":missing,
+                "evidence_id":eid,"threshold_note":note}
+    a=d.get("onset",{});v=(a.get("available_gauge_pa",0)/a["measured_onset_pa"]) if a.get("measured_onset_pa") else None
+    b=d.get("flow",{});q=(b.get("measured_flow_m3_s",0)/b["growth_demand_m3_s"]) if b.get("growth_demand_m3_s") else None
+    c=d.get("tip",{});t=(c.get("pressure_pa",0)*c.get("tip_area_m2",0)/c["measured_resistance_n"]) if c.get("measured_resistance_n") else None
+    e=d.get("reel",{});r=(e.get("motor_torque_nm",0)/e["tau_required_nm"]) if e.get("tau_required_nm") else None
+    f=d.get("clearance",{});g=d.get("film",{});h=d.get("retraction",{});i=d.get("leak",{})
+    vals=[
+      row("起翻压力充足性",v,PROJECT["onset_factor"],"available_gauge_pa / measured_onset_pa",["onset_pressure_pa"],"项目自定1.2筛查系数"),
+      row("泵流量—生长闭合",q,1.0,"measured_flow_m3_s / growth_demand_m3_s",["pump_flow_curve_id"],"实测泵曲线"),
+      row("尖端推力/阻力",t,1.0,"pressure_pa * tip_area_m2 / measured_resistance_n",["tip_resistance_test_id"],"实测阻力"),
+      row("卷盘电机转矩裕度",r,PROJECT["motor_torque_factor"],"motor_torque_nm / tau_required_nm",["k_pack","mu","plastic_yield_pa"],"项目自定2.0筛查系数"),
+      row("变截面通过性",f.get("minimum_measured_clearance_m"),0.0,"minimum_measured_clearance_m",["cad_revision","clearance_measurement_id"],"CAD与净空测量"),
+      row("膜材强度",(g.get("measured_allowable_stress_pa",0)/g["peak_stress_pa"]) if g.get("peak_stress_pa") else None,1.0,"allowable_stress / peak_stress",["material_batch_id","tensile_test_id"],"材料拉伸试验"),
+      row("回收完整性",(h.get("measured_recovered_length_m",0)/h["initial_deployed_length_m"]) if h.get("initial_deployed_length_m") else None,1.0,"recovered_length / initial_deployed_length",["retraction_test_id"],"全行程实测"),
+      row("泄漏保压",(i.get("final_pressure_pa",0)/i["initial_pressure_pa"]) if i.get("initial_pressure_pa") else None,i.get("minimum_retention_ratio"),"final_pressure / initial_pressure",["leak_test_id"],"试验方案给定保压阈值")]
+    overall="BLOCKED" if any(x["status"]=="BLOCKED" for x in vals) else "SCREENING"
+    return {"overall_status":overall,"evidence_level":"L1",
+      "evidence_label":"reduced-order centerline physical representation",
+      "threshold_policy":PROJECT,"measured_fields":{k:m.get(k) for k in ("k_pack","mu","plastic_yield_pa","evidence_id")},
+      "rules":["This L1 gate emits SCREENING or BLOCKED only; PASS requires separately reviewed evidence.",
+               "A BLOCKED item cannot be promoted to PASS.","Missing measurement provenance blocks the criterion."],
+      "criteria":vals}
+def markdown(r):
+    s=["# R71 engineering verdict",f"Overall: **{r['overall_status']}**","",
+       "|判据|状态|数值|阈值|公式|缺失证据|","|---|---|---:|---:|---|---|"]
+    for x in r["criteria"]:s.append("|"+"|".join(str(x[k]) for k in ("criterion","status","value","threshold","formula"))+"|"+", ".join(x["missing_evidence"])+"|")
+    return "\n".join(s)+"\n"
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--input",required=True);p.add_argument("--out",default="r71_verdict.json");a=p.parse_args()
+    r=evaluate(json.loads(Path(a.input).read_text(encoding="utf-8")))
+    Path(a.out).write_text(json.dumps(r,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
+    Path(a.out).with_suffix(".md").write_text(markdown(r),encoding="utf-8")
+    print(json.dumps({"overall_status":r["overall_status"],"criteria":len(r["criteria"])}))
+if __name__=="__main__":main()
