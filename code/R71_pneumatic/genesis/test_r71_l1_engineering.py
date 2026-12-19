@@ -206,5 +206,59 @@ class T(unittest.TestCase):
         self.assertEqual(verdict["overall_status"],"BLOCKED")
         self.assertFalse(any(x["status"]=="PASS" for x in verdict["criteria"]))
 
+
+    def retraction_fixture(self):
+        c=retraction_template()
+        c.update({"current_limit_a":1.5,"target_take_up_m":0.01,"duration_s":2.0,
+                  "dt_s":0.002,"pressure_pa":0.0,"pressure_area_m2":0.001,
+                  "min_tension_n":0.001,"max_line_resistance_n":10.0,
+                  "parameter_provenance":{
+                      "current_limit_a":"ASSUMPTION; driver current limit not verified",
+                      "k_pack":"ASSUMPTION; not measured",
+                      "mu":"ASSUMPTION; not measured",
+                      "plastic_yield_pa":"ASSUMPTION; not measured",
+                      "film_thickness_m":"ASSUMPTION; nominal film thickness",
+                      "spool_inertia_kg_m2":"ASSUMPTION; motor rotor inertia only",
+                      "pressure_area_m2":"ASSUMPTION; no pressurized validation"
+                  }})
+        c["spool_calibration"].update({"core_radius_m":0.0425,"width_m":0.085,
+            "k_pack":0.8,"mu":0.25,"capstan_wrap_angle_rad":0.5,
+            "plastic_yield_pa":2.0e6,"film_width_m":0.0762,
+            "film_thickness_m":0.00012,"spool_inertia_kg_m2":9.06e-7,
+            "motor_torque_limit_nm":0.02})
+        return c
+
+    def test_catalog_motor_values_are_labeled_not_measured(self):
+        m=catalog_motor()
+        self.assertEqual(m["classification"],"CATALOG_MANUAL")
+        self.assertAlmostEqual(m["kt_nm_a"],0.00973)
+        self.assertAlmostEqual(m["terminal_resistance_ohm"],0.335)
+        self.assertAlmostEqual(m["rotor_inertia_kg_m2"],9.06e-7)
+        self.assertEqual(CATALOG["maxon_4888"]["diameter_mm"],25.0)
+        self.assertEqual(CATALOG["maxon_4868"]["stall_torque_nm"],1.77)
+
+    def test_retraction_missing_pack_and_friction_blocks(self):
+        r=simulate_catalog_retraction(retraction_template())
+        self.assertEqual(r["status"],"BLOCKED")
+        self.assertEqual(r["recovered_m"],0.0)
+        self.assertTrue(any("k_pack" in x for x in r["missing_inputs"]))
+
+    def test_retraction_pi_uses_catalog_motor_and_shared_takeup_ledger(self):
+        r=simulate_catalog_retraction(self.retraction_fixture())
+        self.assertEqual(r["status"],"BLOCKED")
+        self.assertGreater(r["recovered_m"],0.0)
+        self.assertEqual(r["ledger_conservation_residual_m"],0.0)
+        self.assertGreater(r["telemetry_rows"],0)
+        self.assertIn("current_a",r["motor_equations"])
+
+    def test_reel_part_dimension_chain_and_length_gate(self):
+        p=build_part_parameters()
+        self.assertEqual(p["reel"]["core_diameter"],85.0)
+        self.assertEqual(p["reel"]["max_outer_diameter"],140.0)
+        self.assertAlmostEqual(p["reel"]["overall_width"],84.2)
+        self.assertEqual(p["guide_pulley"]["diameter"],20.0)
+        self.assertEqual(p["layout"]["length_gate"],"BLOCKED_PENDING_CAD")
+        self.assertEqual(p["layout"]["package_target_100mm"],"NOT_CLAIMED")
+
 if __name__=="__main__":
     unittest.main(verbosity=2)

@@ -50,6 +50,10 @@ def main():
         rcfg=json.loads(Path(a.retract_config).read_text(encoding="utf-8"))
         retract_report=simulate_catalog_retraction(rcfg)
         retract_report["parts"]=build_part_parameters(rcfg.get("parts",{}))
+        wm=build_working_mechanism_report(rcfg.get("working_mechanism",{}))
+        retract_report["working_mechanism"]=wm
+        retract_report["engineering_verdict"]=evaluate({"working_mechanism":wm})
+        retract_report["engineering_verdict_status"]=retract_report["engineering_verdict"]["overall_status"]
         out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
         (out/"r71_retraction_report.json").write_text(json.dumps(retract_report,indent=2,ensure_ascii=False)+"\\n",encoding="utf-8")
         (out/"r71_retraction_parts.json").write_text(json.dumps(retract_report["parts"],indent=2,ensure_ascii=False)+"\\n",encoding="utf-8")

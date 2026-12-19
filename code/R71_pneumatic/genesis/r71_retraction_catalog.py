@@ -111,6 +111,7 @@ def build_part_parameters(overrides=None):
             "coaxial_series": "BLOCKED; expected 115-140 mm lower-bound band from supplied Gemini review",
             "package_target_100mm": "NOT_CLAIMED"
         },
+        "blade_context": {"blade_reference": "Gurit 98 m blade", "2SW_middle_cell_clear_width_mm": [539.0, 569.0], "classification": "CATALOG_MANUAL / supplied INP geometry extraction; station CAD confirmation still required"},
         "provenance": {
             "motor_envelope": "CATALOG_MANUAL",
             "film_width_76_2mm": "CATALOG_MANUAL / user-supplied Muse-Gemini review input",
