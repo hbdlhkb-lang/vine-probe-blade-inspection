@@ -158,7 +158,7 @@ def simulate_coupled_retraction(cfg):
     evidence={}
     for key in required_measured:
         source=prov.get(key,"MISSING")
-        evidence[key]={"source_type":source if source in ("MEASURED","CATALOG_MANUAL","ASSUMPTION") else "MISSING",
+        evidence[key]={"source_type":source if source in ("MEASURED","CATALOG_MANUAL","MODEL_DERIVED_FROM_PRIOR_RUN","ASSUMPTION") else "MISSING",
             "doc_ref":prov.get(key+"_doc_ref"),"calibration_run_id":prov.get(key+"_calibration_run_id")}
     if gearbox_name:
         evidence["gearbox_ratio"]={"source_type":"CATALOG_MANUAL","doc_ref":gearbox["doc_ref"],"calibration_run_id":None}
@@ -172,6 +172,9 @@ def simulate_coupled_retraction(cfg):
         "motor_model":motor["model"],"motor_catalog":{**motor,
             "source_type":"CATALOG_MANUAL","doc_ref":motor["source"],"calibration_run_id":None},
         "gearbox":gearbox,"parameter_evidence":evidence,
+        "controller":{"kp_v_per_m":kp,"ki_v_per_m_s":ki,"kd_v_s_per_m":kd,
+                      "motor_substeps_per_step":motor_substeps,
+                      "source_type":prov.get("controller_gains_source_type","MISSING")},
         "recovered_m":recovered,"target_take_up_m":float(cfg["target_take_up_m"]),
         "recovery_complete":recovered>=float(cfg["target_take_up_m"])-1e-8,
         "telemetry_rows":len(rows),"telemetry":rows,
@@ -191,7 +194,7 @@ def simulate_coupled_retraction(cfg):
             "transmitted_torque":"tau_transmitted=min(tau_motor, motor_continuous_limit, gearbox_output_limit/(ratio*eta))",
             "gearbox_output":"tau_out=min(tau_transmitted*ratio*eta, 3.3 Nm catalog rating)",
             "reflected_inertia":"J_eq=J_rotor+J_spool/ratio^2",
-            "angular_acceleration":"alpha_motor=(tau_motor-r*T/(ratio*eta)-b_ref*omega_motor)/J_eq",
+            "angular_acceleration":"alpha_motor=(tau_transmitted-r*T/(ratio*eta)-b_ref*omega_motor)/J_eq",
             "line_speed":"v=r(L)*omega_spool; omega_spool=omega_motor/ratio",
             "position_control":"PI position loop with velocity damping and voltage/current saturation",
             "contact_feedback":"explicit line_resistance_n feedback combined with pressure/bending/capstan ledger force; source provenance remains fail-closed"
