@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0.0",
+  "track": "H2",
+  "title": "H2 measured material and interface parameter return contract",
+  "units": {
+    "film_thickness_mm": "mm",
+    "onset_pressure_kPa_gauge": "kPa(g)",
+    "burst_pressure_kPa_gauge": "kPa(g)",
+    "static_friction": "dimensionless",
+    "dynamic_friction": "dimensionless",
+    "leakage_rate_L_min": "L/min"
+  },
+  "materials": {
+    "LDPE": {
+      "film_thickness_mm": null,
+      "onset_pressure_kPa_gauge": null,
+      "burst_pressure_kPa_gauge": null,
+      "static_friction": null,
+      "dynamic_friction": null,
+      "leakage_rate_L_min": null
+    },
+    "TPU": {
+      "film_thickness_mm": null,
+      "onset_pressure_kPa_gauge": null,
+      "burst_pressure_kPa_gauge": null,
+      "static_friction": null,
+      "dynamic_friction": null,
+      "leakage_rate_L_min": null
+    }
+  },
+  "measurement_record": {
+    "sample_id": null,
+    "test_date": null,
+    "operator": null,
+    "method": null,
+    "environment_temperature_C": null,
+    "humidity_percent": null,
+    "replicates": null,
+    "raw_data_uri": null,
+    "calibration_id": null
+  },
+  "field_status": "null means not measured; literature proxies are not measurements",
+  "acceptance_rules": [
+    "Numeric values must be finite and non-negative; friction coefficients must be in [0,2].",
+    "Onset pressure must be below burst pressure when both are measured.",
+    "Every non-null value requires method, sample identity, date and raw-data provenance.",
+    "This schema does not modify r71_params_v0_3.json."
+  ],
+  "integration_boundary": {
+    "current_status": "DATA_SCHEMA_ONLY",
+    "solver_mapping": "not yet calibrated or connected to S-v2 gas/geometry solver",
+    "rerun_policy": "No solver rerun may claim to consume these values until an explicit unit-reviewed model adapter is implemented.",
+    "frozen_input": "code/R71_pneumatic/r71_params_v0_3.json is read-only and unchanged"
+  }
+}
