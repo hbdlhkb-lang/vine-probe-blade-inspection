@@ -32,7 +32,7 @@ class SpoolCalibration:
         return cls(**{k:v for k,v in data.items() if k in allowed})
 
     def missing(self):
-        keys=("width_m","k_pack","mu","plastic_yield_pa","film_width_m",
+        keys=("width_m","k_pack","mu","capstan_wrap_angle_rad","plastic_yield_pa","film_width_m",
               "film_thickness_m","spool_inertia_kg_m2","motor_torque_limit_nm")
         missing=[k for k in keys if getattr(self,k) is None]
         for k in keys:
