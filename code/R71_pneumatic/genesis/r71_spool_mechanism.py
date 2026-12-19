@@ -92,7 +92,7 @@ def tension_ledger(pressure_pa, pressure_area_m2, state, cal):
             "tau_margin_Nm":cal.motor_torque_limit_nm-tau_required}
 
 def pay_out(state, requested_length_m, cal):
-    """Pressure/flow caller supplies requested feed; reel geometry limits actual payout."""
+    """Passive-unwind assumption: no tension, brake/holding torque, or slip equilibrium is solved."""
     if requested_length_m<0: raise ValueError("requested payout must be non-negative")
     if not cal.calibrated or wound_radius_m(state,cal) is None:
         return state,{"status":"BLOCKED","paid_out_m":0.0,

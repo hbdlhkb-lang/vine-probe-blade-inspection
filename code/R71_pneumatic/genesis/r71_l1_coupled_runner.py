@@ -41,12 +41,17 @@ def main():
             "or generate a complete file with: python r71_spool_mechanism.py "
             "--template --out r71_l1_calibration_template.json")
     reel=SpoolCalibration.from_json(a.calibration)
-    cp=CenterlineParameters(**cfg["centerline"])
+    center_cfg=dict(cfg["centerline"])
+    provenance=center_cfg.pop("parameter_provenance",{})
+    if center_cfg.get("line_density_kg_per_m") is None:
+        raise SystemExit("centerline.line_density_kg_per_m is required from a measured specimen; template assumptions are not calibration")
+    cp=CenterlineParameters(**center_cfg)
     cp.validate()
     if a.duration_s<=0 or a.dt_s<=0 or a.flow_m3_s<0 or a.initial_wound_length_m<0:
         raise SystemExit("duration/dt must be positive; flow and initial wound length must be non-negative")
     spool=SpoolState(wound_length_m=a.initial_wound_length_m)
     line=CenterlineState.straight(.30,8)
+    line.set_line_density(cp.line_density_kg_per_m)
     pending_feed_m=0.0
     cumulative_inserted_m=0.0
     cumulative_paid_out_m=0.0
@@ -88,6 +93,12 @@ def main():
         "cumulative_inserted_m":cumulative_inserted_m,
         "cumulative_paid_out_m":cumulative_paid_out_m,
         "pending_feed_m":pending_feed_m,
+        "line_density_kg_per_m":cp.line_density_kg_per_m,
+        "initial_centerline_mass_kg":cp.line_density_kg_per_m*0.30,
+        "final_centerline_mass_kg":float(sum(line.lumped_node_masses_kg)),
+        "mass_accounting":"lumped node masses are derived from measured line density times tributary rest length; not a fixed per-node mass",
+        "payout_assumption":"PASSIVE_UNWIND: pay_out limits payout by available wound length but does not solve reel tension, holding torque, brake torque, or transient slip; payout dynamics are not validated",
+        "centerline_parameter_provenance":provenance,
         "length_source":"pressure-gated flow request, limited by variable-radius reel payout",
         "integrator":"semi-implicit Euler; axial/bending/gravity/contact/friction forces",
         "contact_law":"penalty normal force + tanh(v/v0) regularized friction",

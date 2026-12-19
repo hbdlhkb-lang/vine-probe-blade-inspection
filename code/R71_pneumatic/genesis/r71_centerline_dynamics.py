@@ -8,7 +8,7 @@ import numpy as np
 
 @dataclass
 class CenterlineParameters:
-    node_mass_kg: float
+    line_density_kg_per_m: float
     axial_stiffness_n_m: float
     bend_stiffness_nm2: float
     damping_n_s_m: float
@@ -19,13 +19,13 @@ class CenterlineParameters:
     min_segment_m: float=0.005
     max_segment_m: float=0.025
     def validate(self):
-        vals=(self.node_mass_kg,self.axial_stiffness_n_m,self.bend_stiffness_nm2,
+        vals=(self.line_density_kg_per_m,self.axial_stiffness_n_m,self.bend_stiffness_nm2,
               self.damping_n_s_m,self.contact_stiffness_n_m,self.mu_contact,
               self.friction_v0_m_s,self.min_segment_m,self.max_segment_m)
-        if not all(math.isfinite(float(v)) for v in vals): raise ValueError("parameters must be finite")
-        if min(self.node_mass_kg,self.axial_stiffness_n_m,self.bend_stiffness_nm2,
+        if not all(v is not None and math.isfinite(float(v)) for v in vals): raise ValueError("parameters must be finite")
+        if min(self.line_density_kg_per_m,self.axial_stiffness_n_m,self.bend_stiffness_nm2,
                self.contact_stiffness_n_m,self.friction_v0_m_s,self.min_segment_m,
-               self.max_segment_m)<=0: raise ValueError("mass/stiffness/scales must be positive")
+               self.max_segment_m)<=0: raise ValueError("line density/stiffness/scales must be positive")
         if self.damping_n_s_m<0 or self.mu_contact<0 or self.min_segment_m>self.max_segment_m:
             raise ValueError("invalid damping/friction/segment bounds")
 
@@ -43,6 +43,26 @@ class CenterlineState:
         if length_m<=0 or nodes<2: raise ValueError("invalid initial line")
         x=np.zeros((nodes,3));x[:,0]=np.linspace(0,length_m,nodes)
         return cls(x,np.zeros_like(x),np.linalg.norm(np.diff(x,axis=0),axis=1))
+    @property
+    def lumped_node_masses_kg(self):
+        """Lumped node masses from measured line density and tributary rest length."""
+        if len(self.positions_m) != len(self.rest_lengths_m) + 1:
+            raise ValueError("centerline topology/rest-length mismatch")
+        tributary = np.zeros(len(self.positions_m), dtype=float)
+        if len(self.rest_lengths_m):
+            tributary[0] = 0.5 * self.rest_lengths_m[0]
+            tributary[-1] = 0.5 * self.rest_lengths_m[-1]
+            if len(tributary) > 2:
+                tributary[1:-1] = 0.5 * (self.rest_lengths_m[:-1] + self.rest_lengths_m[1:])
+        return self._line_density_kg_per_m * tributary
+
+    _line_density_kg_per_m: float = field(default=0.0, repr=False)
+
+    def set_line_density(self, value):
+        if not math.isfinite(float(value)) or float(value) <= 0:
+            raise ValueError("line_density_kg_per_m must be finite and positive")
+        self._line_density_kg_per_m = float(value)
+
     def insert_material(self,feed_m,p):
         if feed_m<0: raise ValueError("feed must be non-negative")
         left=feed_m;inserted=0.0
@@ -61,8 +81,13 @@ class CenterlineState:
         self.inserted_length_m+=inserted
         return inserted
     def step(self,dt,pressure_pa,tip_area_m2,p,wall_y_m=None,wall_z_m=None):
+        if self._line_density_kg_per_m <= 0:
+            self.set_line_density(p.line_density_kg_per_m)
         if dt<=0 or pressure_pa<0 or tip_area_m2<=0: raise ValueError("invalid step inputs")
         p.validate();x=self.positions_m;v=self.velocities_m_s;n=len(x);f=np.zeros_like(x)
+        masses=self.lumped_node_masses_kg
+        if np.any(masses <= 0) or not np.isfinite(masses).all():
+            raise ValueError("invalid lumped node masses; check line density and rest lengths")
         # Axial elastic forces.
         for i in range(n-1):
             d=x[i+1]-x[i];L=np.linalg.norm(d)
@@ -75,7 +100,7 @@ class CenterlineState:
             fb=-(p.bend_stiffness_nm2/max(float(np.mean(self.rest_lengths_m))**3,1e-12))*lap
             f[:-2]+=fb;f[1:-1]-=2*fb;f[2:]+=fb
         f[-1,0]+=pressure_pa*tip_area_m2
-        f[:,1]-=p.node_mass_kg*p.gravity_m_s2
+        f[:,1]-=masses*p.gravity_m_s2
         contacts=[]
         for i in range(1,n):
             normal=np.zeros(3)
@@ -90,7 +115,7 @@ class CenterlineState:
                 f[i]+=normal;contacts.append({"node":i,"normal_N":float(fn),"slip_speed_m_s":float(speed)})
         f-=p.damping_n_s_m*v
         # Semi-implicit Euler.
-        self.velocities_m_s+=f/p.node_mass_kg*dt
+        self.velocities_m_s+=f/masses[:,None]*dt
         self.positions_m+=self.velocities_m_s*dt
         self.time_s+=dt
         curv=[]
