@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0.0",
+  "track": "H1",
+  "title": "H1 clean-room geometry handoff contract",
+  "coordinate_system": "Abaqus/robot convention: X=axial, Y=blade height, Z=blade width",
+  "units": "m",
+  "geometry_representation": "axis_aligned_bounding_boxes_world_frame",
+  "components": [
+    {
+      "component_id": "REPLACE_WITH_PART_ID",
+      "role": "part_or_subassembly",
+      "bbox_min_m": [
+        0,
+        0,
+        0
+      ],
+      "bbox_max_m": [
+        0,
+        0,
+        0
+      ],
+      "source": "CAD export revision / drawing ID"
+    }
+  ],
+  "required_clearance_m": 0.001,
+  "limitations": [
+    "AABB broad-phase only; rotated parts must first be transformed into world coordinates.",
+    "AABB overlap is a conservative flag, not exact CAD interference volume.",
+    "Final acceptance requires CAD-native interference check or validated triangle/B-rep distance."
+  ],
+  "license_boundary": "No source code from unlicensed reference repositories is copied or redistributed."
+}
