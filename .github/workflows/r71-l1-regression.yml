@@ -38,6 +38,31 @@ jobs:
         run: python -m pip install "numpy==2.3.5" "pyelastica==0.3.3.post2"
       - name: Run L1 unit tests
         run: python -m unittest -v test_r71_l1_engineering.py test_r71_round12.py test_r71_complete_recovery.py
+      - name: Run paired R11 and GPX22HP complete recovery screening
+        run: |
+          python r71_complete_recovery.py --config r11_retract_config_replay.json --out ci_r71_complete_recovery
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("ci_r71_complete_recovery/r71_complete_recovery_report.json").read_text(encoding="utf-8"))
+          d=r["scenarios"]["direct_drive_r11"]
+          g=r["scenarios"]["gpx22hp_111_1"]
+          assert abs(d["recovered_m"]-0.01931483856079086) < 2e-4, d
+          assert d["telemetry_rows"] == 289, d
+          assert g["recovery_complete"] is True, g.get("blocked_reason")
+          assert g["recovered_m"] >= g["target_take_up_m"], g
+          assert abs(g["ledger_conservation_residual_m"]) < 1e-12, g
+          assert r["status"] == "BLOCKED", r["status"]
+          assert g["parameter_evidence"]["gearbox_ratio"]["source_type"] == "CATALOG_MANUAL"
+          assert g["parameter_evidence"]["gearbox_backlash"]["source_type"] == "MISSING"
+          print("R71 paired recovery: direct=%.9f m / %.3f s (%d rows); GPX22HP=%.9f m / %.3f s (%d rows); radius=%.6f->%.6f m; max_I=%.6f A; max_tau_out=%.6f Nm; ledger_residual=%.3e m; evidence=%s" % (
+              d["recovered_m"], d["telemetry"][-1]["time_s"], d["telemetry_rows"],
+              g["recovered_m"], g["telemetry"][-1]["time_s"], g["telemetry_rows"],
+              g["initial_radius_m"], g["final_radius_m"],
+              max(x["current_a"] for x in g["telemetry"]),
+              max(x["gearbox_output_torque_nm"] for x in g["telemetry"]),
+              g["ledger_conservation_residual_m"], r["status"]))
+          PY
       - name: Run default 2-second finite-state regression
         run: |
           python - <<'PY'
