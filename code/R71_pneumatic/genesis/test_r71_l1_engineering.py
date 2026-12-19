@@ -233,7 +233,7 @@ class T(unittest.TestCase):
 
     def test_catalog_motor_values_are_labeled_not_measured(self):
         m=catalog_motor()
-        self.assertEqual(m["classification"],"MISSING")
+        self.assertEqual(m["classification"],"CATALOG_MANUAL")
         self.assertAlmostEqual(m["kt_nm_a"],0.00973)
         self.assertAlmostEqual(m["terminal_resistance_ohm"],0.335)
         self.assertAlmostEqual(m["rotor_inertia_kg_m2"],9.06e-7)
