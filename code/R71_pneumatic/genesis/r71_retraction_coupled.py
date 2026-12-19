@@ -194,7 +194,7 @@ def simulate_coupled_retraction(cfg):
             "electrical":"I=clip((V-ke*omega_motor)/R, +/- current_limit)",
             "motor_torque":"tau_motor=kt*I",
             "transmitted_torque":"tau_transmitted=min(tau_motor, motor_continuous_limit, gearbox_output_limit/(ratio*eta))",
-            "gearbox_output":"tau_out=min(tau_transmitted*ratio*eta, 3.3 Nm catalog rating)",
+            "gearbox_output":"tau_out=min(tau_transmitted*ratio*eta, gearbox.max_output_torque_nm when specified)",
             "reflected_inertia":"J_eq=J_rotor+J_spool/ratio^2",
             "angular_acceleration":"alpha_motor=(tau_transmitted-r*T/(ratio*eta)-b_ref*omega_motor)/J_eq",
             "line_speed":"v=r(L)*omega_spool; omega_spool=omega_motor/ratio",
