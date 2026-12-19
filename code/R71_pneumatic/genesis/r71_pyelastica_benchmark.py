@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Independent PyElastica benchmark against the R71 reduced-order centerline chain."""
 from __future__ import annotations
-import argparse,json,math
+import argparse,json,math,os,subprocess
 from pathlib import Path
 import numpy as np
 from r71_centerline_dynamics import CenterlineParameters,CenterlineState
@@ -59,8 +59,14 @@ def run_benchmark(length_m=0.30,line_density_kg_m=0.0518,ei_nm2=1e-4,
     directors=rod.director_collection
     orth=np.einsum("ijn,ikn->jkn",directors,directors)-np.eye(3)[:,:,None]
     couple=getattr(rod,"internal_couple",None)
+    git_sha=os.environ.get("GITHUB_SHA")
+    if not git_sha:
+        try:
+            git_sha=subprocess.run(["git","rev-parse","HEAD"],check=True,capture_output=True,text=True).stdout.strip()
+        except Exception:
+            git_sha="UNAVAILABLE_OUTSIDE_GIT_CHECKOUT"
     return {"status":"COMPLETED_REFERENCE_RUN","evidence_level":"L1-BENCHMARKED",
-      "library":"PyElastica","library_version":"0.3.3.post2",
+      "git_sha":git_sha,"library":"PyElastica","library_version":"0.3.3.post2",
       "input":{"length_m":length_m,"line_density_kg_m":line_density_kg_m,
        "EI_Nm2":ei_nm2,"radius_m":radius_m,"tip_force_N":tip_force_n,
        "n_elements":n_elements,"dt_s":dt_s,"steps":steps},
