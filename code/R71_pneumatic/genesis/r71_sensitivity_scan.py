@@ -7,7 +7,7 @@ import numpy as np
 import r71_genesis_vine_system as V
 
 def gaps(nodes,obs):
-    lower=float(np.min(nodes[:,1]-(V.LOWER_Y+2*V.R_OUT)))
+    lower=float(np.min(nodes[:,1]-(V.LOWER_Y+V.R_OUT)))
     web=float(np.min(V.WEB_Z-np.abs(nodes[:,2])-V.R_OUT))
     og=[np.linalg.norm(nodes-np.array([o["x"],o["y"],o["z"]]),axis=1)-o["r"]-V.R_OUT for o in obs]
     obstacle=float(min(np.min(x) for x in og)) if og else None
