@@ -89,6 +89,18 @@ PARTS = {
         "limitations": ["non-standard, non-certified 3D-printed parts",
                         "flange bending, hub attachment, runout and edge rubbing require measurement"]
     },
+    "bearing_carrier": {
+        "model": "custom printable 625-2Z bearing carrier",
+        "source_type": "MISSING",
+        "doc_ref": "Parametric housing proposal only; bearing-seat fit and printed tolerance not measured",
+        "parameters": {"bearing_seat_diameter_mm": 16.2, "bearing_seat_depth_mm": 5.2,
+                       "carrier_outer_diameter_mm": 28.0, "carrier_thickness_mm": 8.0,
+                       "shaft_clearance_bore_mm": 5.2},
+        "ledger": "bearing outer-ring support and axial location; fit/interference and load path unvalidated",
+        "gate": "BLOCKED_PENDING_BEARING_FIT_AND_LOAD_TEST",
+        "limitations": ["non-standard, non-certified 3D-printed part",
+                        "seat clearance, creep, bearing retention and print shrinkage require measurement"]
+    },
     "guide_pulley": {
         "model": "custom printable guide pulley",
         "source_type": "MISSING",
