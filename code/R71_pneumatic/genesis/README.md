@@ -90,6 +90,7 @@ D:\Genesis\venv\Scripts\python.exe code\R71_pneumatic\genesis\r71_genesis_cloth.
 - r71_sensitivity_scan.py：弯曲平滑权重、泵流量扰动、障碍偏心扫描；μ 参数仅登记，当前未耦合中心线优化。
 - r71_geometry_audit.py：输入 NPZ 的 nodes[frame,9,3]（m），审计 960 顶点扫掠几何、曲率、简化壁面间隙和中心线非邻近段距离代理。精确三角网格自交计数未实现时输出 null。
 - r71_h2_param_schema.json：LDPE/TPU 实测数据结构，未知值为 null；不覆盖 code/R71_pneumatic/r71_params_v0_3.json。
+- r71_h2_data_check.py：检查 H2 回填数值和测量溯源，生成校验 JSON；因材料字段尚无经验证的 solver adapter，明确阻止将数据伪装成已应用的一键重跑。
 - r71_report_template.py：生成包含 Boundary/Limitations 的 JSON/Markdown 报告模板。
 
 运行示例：
