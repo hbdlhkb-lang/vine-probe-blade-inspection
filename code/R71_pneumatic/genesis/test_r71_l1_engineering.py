@@ -228,7 +228,7 @@ class T(unittest.TestCase):
             "motor_torque_limit_nm":0.02})
         c["kp_v_per_m"] = 60.0  # this legacy 1 cm fixture needs >0.01 Nm starting torque
         c["line_resistance_n"] = 0.249
-        c["parameter_provenance"]["line_resistance_n"] = "MEASURED; supplied R11 telemetry sample"
+        c["parameter_provenance"]["line_resistance_n"] = "MODEL_DERIVED_FROM_PRIOR_RUN; not bench measured"
         return c
 
     def test_catalog_motor_values_are_labeled_not_measured(self):
