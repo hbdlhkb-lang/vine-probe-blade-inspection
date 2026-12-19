@@ -246,7 +246,7 @@ def main():
         "structure": "swept double-wall tube (OD50/ID48.5), open tip, fold lip, inner tail",
         "driver": "gas closure + constrained QP centerline (non-prescribed)",
         "retraction": "lumped DC-motor + spool + line tension dynamics (voltage/current/torque solved, not fixed 0.5 m/s)",
-        "not_claimed": "no point-wise material eversion; reduced/kinematic structure; retraction trigger still time-phased",
+        "not_claimed": "no point-wise material eversion; retraction is lumped DC-motor dynamics (not material-level dynamics), trigger remains time-phased; line-tension parameters await bench calibration; no spool-layer build-up or gear backlash",
         "duration_s": args.duration, "dt_s": args.dt,
         "final_grown_length_m": grown_x,
         "final_retract_m": retract,
