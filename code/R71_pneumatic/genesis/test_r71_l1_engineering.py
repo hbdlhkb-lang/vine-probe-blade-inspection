@@ -213,7 +213,8 @@ class T(unittest.TestCase):
                   "dt_s":0.002,"pressure_pa":0.0,"pressure_area_m2":0.001,
                   "min_tension_n":0.001,"max_line_resistance_n":10.0,
                   "parameter_provenance":{
-                      "current_limit_a":"ASSUMPTION; driver current limit not verified",
+                      "current_limit_a":"MISSING",
+                      "voltage_limit_v":"MISSING",
                       "k_pack":"MISSING",
                       "mu":"MISSING",
                       "plastic_yield_pa":"MISSING",
@@ -228,7 +229,8 @@ class T(unittest.TestCase):
             "motor_torque_limit_nm":0.02})
         c["kp_v_per_m"] = 60.0  # this legacy 1 cm fixture needs >0.01 Nm starting torque
         c["line_resistance_n"] = 0.249
-        c["parameter_provenance"]["line_resistance_n"] = "MODEL_DERIVED_FROM_PRIOR_RUN; not bench measured"
+        c["parameter_provenance"]["line_resistance_n"] = "MODEL_DERIVED_FROM_PRIOR_RUN"
+        c["parameter_provenance"]["line_resistance_n_doc_ref"] = "Prior R11 model estimate; not bench measured"
         return c
 
     def test_catalog_motor_values_are_labeled_not_measured(self):
