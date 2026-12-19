@@ -48,10 +48,12 @@ def audit(x,k):
             d=segdist(*seg[i],*seg[j])
             if d<2*V.R_OUT:close.append({"segment_i":i,"segment_j":j,"distance_m":d})
     rr=radii(x)
+    envelope=np.ptp(v,axis=0)
     lower=float(np.min(x[:,1]-(V.LOWER_Y+V.R_OUT)))
     web=float(np.min(V.WEB_Z-np.abs(x[:,2])-V.R_OUT))
     return {"frame":k,"vertex_count":len(v),"expected_vertex_count":V.N_PATH*V.NR,
       "face_count":len(f),"finite_mesh":bool(np.isfinite(v).all() and f.min()>=0 and f.max()<len(v)),
+      "envelope_extent_xyz_m":envelope.tolist(),"maximum_envelope_extent_m":float(np.max(envelope)),
       "centerline_nonlocal_proximity_pair_count":len(close),"proximity_pairs":close,
       "exact_triangle_self_intersection_count":None,"exact_triangle_self_intersection_status":"NOT_COMPUTED",
       "min_lower_wall_gap_m":lower,"min_web_gap_m":web,"minimum_wall_gap_m":min(lower,web),
