@@ -128,8 +128,8 @@ def advance_gas(g: GasState, dt: float) -> tuple[GasState, float, float, str]:
 def solve_centerline(nodes: np.ndarray, dl: float, dt: float,
                      obstacles: list[dict], bend_scale: float = 1.0) -> tuple[np.ndarray, dict]:
     """
-    一步隐式 QP：柔顺样条 + 定长单元 + 末端沿当前切线生长 + 壁面/腹板/障碍不等式。
-    用 scipy SLSQP（stage4 同款）。生长方向由当前切线决定——非预设。
+    一步 SLSQP 约束优化：二次平滑目标 + 定长单元 + 末端沿当前切线生长 + 壁面/腹板/障碍约束。
+    障碍约束为非线性不等式，因此整体不是严格意义上的纯 QP。
     """
     from scipy.optimize import minimize
     x = np.asarray(nodes, float).copy()
@@ -169,13 +169,14 @@ def solve_centerline(nodes: np.ndarray, dl: float, dt: float,
     # 注意 LOWER_Y 是下壁表面高度，不是中心线高度。
     y_center_min = LOWER_Y + R_OUT          # ≈ -0.0003 m
     G_rows, h_vals = [], []
+    z_center_limit = WEB_Z - R_OUT  # enforce tube outer radius clearance to both webs
     for i in range(1, n):
         r = np.zeros(dof); r[3*i+1] = 1.0
         G_rows.append(r); h_vals.append(y_center_min)
         r = np.zeros(dof); r[3*i+2] = -1.0
-        G_rows.append(r); h_vals.append(-WEB_Z)
+        G_rows.append(r); h_vals.append(-z_center_limit)
         r = np.zeros(dof); r[3*i+2] = 1.0
-        G_rows.append(r); h_vals.append(-WEB_Z)
+        G_rows.append(r); h_vals.append(-z_center_limit)
     G = np.asarray(G_rows); h = np.asarray(h_vals)
 
     # 障碍球：中心线半径余量（SLSQP 非线性约束）
