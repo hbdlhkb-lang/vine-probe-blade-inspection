@@ -18,9 +18,9 @@ class R71CompleteRecoveryTests(unittest.TestCase):
             "parameter_provenance":{
                 "line_resistance_n":"MODEL_DERIVED_FROM_PRIOR_RUN",
                 "line_resistance_n_doc_ref":"Prior R11 model telemetry estimate; not a bench measurement",
-                "k_pack":"ASSUMPTION","mu":"ASSUMPTION","plastic_yield_pa":"ASSUMPTION",
-                "film_thickness_m":"CATALOG_MANUAL","spool_inertia_kg_m2":"ASSUMPTION",
-                "gearbox_ratio":"CATALOG_MANUAL","gearbox_efficiency":"CATALOG_MANUAL",
+                "k_pack":"MISSING","mu":"MISSING","plastic_yield_pa":"MISSING",
+                "film_thickness_m":"MISSING","spool_inertia_kg_m2":"MISSING",
+                "gearbox_ratio":"MISSING","gearbox_efficiency":"MISSING",
                 "gearbox_backlash":"MISSING"
             }
         }
@@ -43,14 +43,14 @@ class R71CompleteRecoveryTests(unittest.TestCase):
         self.assertIn("timing_drive",report["components"])
         self.assertIn("controller",report["components"])
         for part in report["components"].values():
-            self.assertIn(part["source_type"],("CATALOG_MANUAL","MEASURED","MODEL_DERIVED_FROM_PRIOR_RUN","MISSING"))
+            self.assertIn(part["source_type"],("MISSING","MEASURED","MODEL_DERIVED_FROM_PRIOR_RUN","MISSING"))
             self.assertIn("doc_ref",part)
             self.assertIn("ledger",part)
             self.assertIn("gate",part)
             self.assertIn("limitations",part)
             self.assertIn("parameter_ledger",part)
-        self.assertEqual(report["components"]["motor"]["source_type"],"CATALOG_MANUAL")
-        self.assertEqual(report["components"]["gearbox"]["source_type"],"CATALOG_MANUAL")
+        self.assertEqual(report["components"]["motor"]["source_type"],"MISSING")
+        self.assertEqual(report["components"]["gearbox"]["source_type"],"MISSING")
         self.assertEqual(report["components"]["bearing"]["parameters"]["outer_diameter_mm"],16.0)
         self.assertEqual(report["components"]["driver"]["parameters"]["continuous_current_limit_a"],None)
         self.assertEqual(report["components"]["timing_drive"]["source_type"],"MISSING")
@@ -80,9 +80,9 @@ class R71CompleteRecoveryTests(unittest.TestCase):
     def test_gearbox_catalog_is_not_measured_and_missing_backlash_blocks(self):
         report=simulate_recovery_pair(self.config())
         geared=report["scenarios"]["gpx22hp_111_1"]
-        self.assertEqual(geared["gearbox"]["source_type"],"CATALOG_MANUAL")
-        self.assertEqual(geared["parameter_evidence"]["gearbox_ratio"]["source_type"],"CATALOG_MANUAL")
-        self.assertEqual(geared["parameter_evidence"]["gearbox_efficiency"]["source_type"],"CATALOG_MANUAL")
+        self.assertEqual(geared["gearbox"]["source_type"],"MISSING")
+        self.assertEqual(geared["parameter_evidence"]["gearbox_ratio"]["source_type"],"MISSING")
+        self.assertEqual(geared["parameter_evidence"]["gearbox_efficiency"]["source_type"],"MISSING")
         self.assertEqual(geared["parameter_evidence"]["gearbox_backlash"]["source_type"],"MISSING")
         self.assertIn("gearbox_backlash",geared["missing_measured_evidence"])
         self.assertEqual(report["status"],"BLOCKED")
