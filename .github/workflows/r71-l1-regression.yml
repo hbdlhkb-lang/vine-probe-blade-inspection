@@ -15,6 +15,7 @@ on:
       - "code/R71_pneumatic/genesis/r71_recovery_mechanism.py"
       - "code/R71_pneumatic/genesis/r71_complete_recovery.py"
       - "code/R71_pneumatic/genesis/r71_recovery_parts.scad"
+      - "code/R71_pneumatic/genesis/r11_retract_config_replay.json"
       - "code/R71_pneumatic/genesis/test_r71_complete_recovery.py"
       - "code/R71_pneumatic/genesis/r71_pyelastica_benchmark.py"
       - "code/R71_pneumatic/genesis/test_r71_round12.py"
