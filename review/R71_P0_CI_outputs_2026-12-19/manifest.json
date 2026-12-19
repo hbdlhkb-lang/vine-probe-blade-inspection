@@ -1,0 +1,25 @@
+{
+  "run_id": "github-actions-50437412619",
+  "track": "S-v2",
+  "source_git_sha": "a8196349ff915cc9122961f203afd771a5d4a6e0",
+  "input": {
+    "path": "code/R71_pneumatic/r71_params_v0_3.json",
+    "sha256": "25ce43b158ae21b2d158c6116e37b7e8f61c8838612eb568618c74d4e6710fc9"
+  },
+  "report_file": "r71_report_boundary.json",
+  "status": "PROVENANCE_ONLY_NOT_ACCEPTANCE",
+  "ci": {
+    "workflow": "R71 Genesis static validation (legacy workflow name)",
+    "run_id": 50437412619,
+    "run_number": 80,
+    "conclusion": "success",
+    "checks": [
+      "py_compile R71 review tools",
+      "H1/H2 JSON contract checks",
+      "H2 DATA_SCHEMA_ONLY validation smoke test",
+      "report provenance manifest smoke test",
+      "existing R71 Cloth audit"
+    ]
+  },
+  "note": "Manifest provenance was verified by the report-template CI smoke test. It is not a physical acceptance report."
+}
