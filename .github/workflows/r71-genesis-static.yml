@@ -21,11 +21,38 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Compile current and compatibility entry points
+      - name: Compile current, compatibility and R71 review tools
         run: |
           python -m py_compile code/R71_pneumatic/genesis/r71_genesis_cloth.py
           python -m py_compile code/R71_pneumatic/genesis/r71_cloth_check.py
           python -m py_compile code/R71_pneumatic/genesis/r71_genesis_preflight.py
           python -m py_compile code/R71_pneumatic/genesis/r71_preflight_check.py
+          python -m py_compile code/R71_pneumatic/genesis/r71_geometry_audit.py
+          python -m py_compile code/R71_pneumatic/genesis/r71_h2_data_check.py
+          python -m py_compile code/R71_pneumatic/genesis/r71_h1_clearance_check.py
+          python -m py_compile code/R71_pneumatic/genesis/r71_report_template.py
+          python -m py_compile code/R71_pneumatic/genesis/r71_vine_system_runner.py
+      - name: Validate H1/H2 JSON contracts
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          paths = [
+              Path("code/R71_pneumatic/genesis/r71_h1_geometry_contract.json"),
+              Path("code/R71_pneumatic/genesis/r71_h2_param_schema.json"),
+          ]
+          for path in paths:
+              with path.open(encoding="utf-8") as f:
+                  data = json.load(f)
+              assert data.get("track") in {"H1", "H2"}, path
+          h1 = json.loads(paths[0].read_text(encoding="utf-8"))
+          h2 = json.loads(paths[1].read_text(encoding="utf-8"))
+          assert h1["target_envelope_m"]["x_length"] == 0.300
+          assert h1["target_envelope_m"]["y_height"] == 0.230
+          assert h1["target_envelope_m"]["z_width"] == 0.150
+          assert h2["materials"]["LDPE"]["friction_test"]["counterface"] is None
+          assert h2["integration_boundary"]["current_status"] == "DATA_SCHEMA_ONLY"
+          print("H1/H2 contract JSON checks passed")
+          PY
       - name: Run current R71 Cloth audit
         run: python code/R71_pneumatic/genesis/r71_cloth_check.py
