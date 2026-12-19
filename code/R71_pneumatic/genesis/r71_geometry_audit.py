@@ -55,7 +55,12 @@ def select_frames(nodes, rows, count):
     valid=[i for i,x in enumerate(curvature) if x is not None and np.isfinite(x)]
     high_curv=min(valid,key=lambda i:curvature[i]) if valid else 0
     min_gap=min(range(n),key=lambda i:rows[i]["minimum_wall_gap_m"])
-    transition=min(range(n),key=lambda i:abs(i-max(0,int(0.8*n))))
+    finite_r=[(i,float(v)) for i,v in enumerate(curvature) if v is not None and np.isfinite(v)]
+    if len(finite_r)>1:
+        transition=max((finite_r[j][0] for j in range(1,len(finite_r))),
+                       key=lambda i:abs(curvature[i]-curvature[i-1]))
+    else:
+        transition=max(1,min_gap) if n>1 else 0
     seeds=[]
     for idx in (high_curv,min_gap,transition):
         if idx not in seeds:seeds.append(idx)
@@ -110,7 +115,7 @@ def main():
             result=mesh_spotcheck(verts,faces)
             checks.append({"frame":i,"selection_reasons":{"highest_curvature":i==min([j for j in range(len(rows)) if rows[j]["minimum_curvature_radius_m"] is not None],key=lambda j:rows[j]["minimum_curvature_radius_m"]) if any(r["minimum_curvature_radius_m"] is not None for r in rows) else False,
                 "minimum_wall_gap":i==min(range(len(rows)),key=lambda j:rows[j]["minimum_wall_gap_m"]),
-                "retract_transition_candidate":i==min(range(len(rows)),key=lambda j:abs(j-max(0,int(0.8*len(rows)))))},
+                "fold_transition_candidate":i in ([max((j for j in range(1,len(rows)) if rows[j]["minimum_curvature_radius_m"] is not None and rows[j-1]["minimum_curvature_radius_m"] is not None),key=lambda j:abs(rows[j]["minimum_curvature_radius_m"]-rows[j-1]["minimum_curvature_radius_m"]))] if len(rows)>1 and any(rows[j]["minimum_curvature_radius_m"] is not None and rows[j-1]["minimum_curvature_radius_m"] is not None for j in range(1,len(rows))) else [])},
                 "method":result["method"],"checked":result["checked"],"self_intersection":result["self_intersection"],"status":result["status"],"error":result.get("error")})
         spot={"scope":"selected_frames_only","frames":checks,"claim_boundary":"Does not establish full-trajectory mesh self-intersection absence; unavailable/error is not a pass."}
         with open(os.path.join(a.out,"spotcheck.json"),"w",encoding="utf-8") as f:json.dump(spot,f,indent=2,ensure_ascii=False)
