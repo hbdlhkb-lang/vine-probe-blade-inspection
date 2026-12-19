@@ -1,0 +1,16 @@
+{
+  "track": "H2",
+  "input": "code/R71_pneumatic/genesis/r71_h2_param_schema.json",
+  "filled_numeric_fields": 0,
+  "valid": true,
+  "errors": [],
+  "solver_rerun_ready": false,
+  "solver_rerun_status": "BLOCKED_NO_VERIFIED_MATERIAL_ADAPTER",
+  "reason": "Schema validation is not solver integration; no calibrated adapter maps these measured values into the S-v2 model.",
+  "next_step": "Implement and independently review unit-tested adapters before any rerun may claim to consume measured data.",
+  "frozen_input_modified": false,
+  "ci_run_id": 50437412619,
+  "ci_run_number": 80,
+  "source_git_sha": "a8196349ff915cc9122961f203afd771a5d4a6e0",
+  "note": "Blank schema smoke test only; zero material values were supplied or measured."
+}
