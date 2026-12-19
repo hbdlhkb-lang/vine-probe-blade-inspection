@@ -92,7 +92,7 @@ def simulate_coupled_retraction(cfg):
             float(motor["terminal_resistance_ohm"])))
         tau_motor=float(motor["kt_nm_a"])*current
         ledger=tension_ledger(float(cfg["pressure_pa"]),float(cfg["pressure_area_m2"]),state,cal)
-        # Supplied measured telemetry force is a feedback load, not a fitted speed schedule.
+        # Prior-run model-derived resistance estimate is a feedback load, not a bench measurement or fitted speed schedule.
         # The physical ledger contributes its pressure/bending/capstan force where available.
         ledger_force=ledger.get("T_line_N") if ledger.get("status")!="BLOCKED" else 0.0
         tension=max(float(resistance),float(ledger_force or 0.0))
@@ -152,6 +152,12 @@ def simulate_coupled_retraction(cfg):
         "telemetry_rows":len(rows),"telemetry":rows,
         "ledger_conservation_residual_m":residual,"blocked_reason":blocked_reason,
         "missing_measured_evidence":sorted(set(missing_measured)),
+        "motor_equations":{
+            "current_a":"I=clip((V-ke*omega_motor)/R, +/- current_limit)",
+            "torque_nm":"tau_motor=kt*I",
+            "angular_acceleration":"alpha_motor=(tau_motor-tau_load-b_ref*omega_motor)/J_eq",
+            "line_speed":"v=r(L)*omega_spool"
+        },
         "dynamic_model":{
             "electrical":"I=clip((V-ke*omega_motor)/R, +/- current_limit)",
             "motor_torque":"tau_motor=kt*I",
