@@ -57,8 +57,8 @@ def select_frames(nodes, rows, count):
     min_gap=min(range(n),key=lambda i:rows[i]["minimum_wall_gap_m"])
     finite_r=[(i,float(v)) for i,v in enumerate(curvature) if v is not None and np.isfinite(v)]
     if len(finite_r)>1:
-        transition=max((finite_r[j][0] for j in range(1,len(finite_r))),
-                       key=lambda i:abs(curvature[i]-curvature[i-1]))
+        deltas=[(abs(finite_r[j][1]-finite_r[j-1][1]),finite_r[j][0]) for j in range(1,len(finite_r))]
+        transition=max(deltas,key=lambda item:item[0])[1]
     else:
         transition=max(1,min_gap) if n>1 else 0
     seeds=[]
