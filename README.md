@@ -27,6 +27,7 @@
 - r71_sensitivity_scan.py：降阶模型单步敏感性筛查；μ 当前未耦合到中心线求解。
 - r71_geometry_audit.py：960 顶点扫掠几何与中心线净空/曲率审计；精确三角网格自交计数未实现时会显式标记。
 - r71_h2_param_schema.json：LDPE/TPU 实测数据合同，未知值为 null，不会覆盖冻结输入。
+- r71_h2_data_check.py：验证 H2 回填数据与溯源；在材料映射未经验证前阻止伪称一键重跑已消费实测值。
 - r71_report_template.py：自动生成 Boundary/Limitations 固定区块。
 
 冻结输入 r71_params_v0_3.json 的 Thomas 1620 泵曲线不在本次修改范围内；ROS2 暂停；S-v1/S-v2/H1/H2 均未冻结。
