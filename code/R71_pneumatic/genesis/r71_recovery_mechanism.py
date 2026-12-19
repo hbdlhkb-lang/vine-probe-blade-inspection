@@ -218,7 +218,7 @@ def simulate_recovery_pair(base_cfg):
         "component_gate": parts["status"],
         "blocked_components": parts["blocked_components"],
         "limitations": parts["limitations"] + [
-            "The paired simulation uses the same supplied current, voltage, reel, contact-resistance and PI inputs; only gearbox ratio/efficiency/torque rating differ.",
+            "The paired simulation uses the same coupled plant equations and base current, voltage, reel and contact-resistance inputs; the gearbox scenario uses a separately disclosed, unvalidated PI tuning candidate and 100 internal motor substeps.",
             "The 0.249 N line resistance used for R11 replay is MODEL_DERIVED_FROM_PRIOR_RUN, not MEASURED; it cannot clear the evidence gate.",
             "Gearbox backlash and load-dependent efficiency are omitted because no measured values were supplied.",
             "The motor/driver continuous-current limit is not validated as an assembled thermal system.",
