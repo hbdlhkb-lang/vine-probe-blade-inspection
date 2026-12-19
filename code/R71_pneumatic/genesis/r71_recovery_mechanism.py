@@ -152,11 +152,14 @@ PARTS = {
         "doc_ref": "MISUMI downloadable CAD requires account access per user; custom replacement is a prototype envelope, not a verified standard profile",
         "parameters": {"pitch_mm": 2.0, "pulley_teeth": 20, "face_width_mm": 6.0,
                        "belt_width_mm": 6.0, "center_distance_mm": None,
-                       "tooth_profile": None, "belt_material": None},
+                       "custom_tooth_height_mm": 0.7, "custom_tooth_root_width_mm": 1.3,
+                       "custom_tooth_tip_width_mm": 0.8,
+                       "tooth_profile": "CUSTOM_TRAPEZOIDAL_PROTOTYPE_NOT_STANDARD",
+                       "belt_material": None},
         "ledger": "transmission ratio and belt tension; no tooth geometry or slip capacity is credited",
         "gate": "BLOCKED_PENDING_TOOTH_PROFILE_AND_BELT_SELECTION",
-        "limitations": ["no standard tooth geometry is invented",
-                        "prototype envelope is not declared compatible with a commercial belt",
+        "limitations": ["custom trapezoidal tooth dimensions are unvalidated prototype assumptions, not a standard profile",
+                        "prototype is not declared compatible with a commercial belt",
                         "belt tension, wrap, tooth shear and pulley runout are not modeled"]
     }
 }
