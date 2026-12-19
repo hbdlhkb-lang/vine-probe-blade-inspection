@@ -21,6 +21,12 @@ def release_insertable_feed(pending_feed_m, feed_m, line, params):
     remainder=max(0.0,pending-inserted)
     return remainder,inserted
 
+def assess_run_status(spool_calibrated, nonfinite_count):
+    """Numerical failure always blocks the run; calibration alone cannot override it."""
+    if nonfinite_count:
+        return "BLOCKED"
+    return "SCREENING" if spool_calibrated else "BLOCKED"
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--calibration",required=True)
@@ -54,71 +60,78 @@ def main():
     spool=SpoolState(wound_length_m=a.initial_wound_length_m)
     line=CenterlineState.straight(.30,8)
     line.set_line_density(cp.line_density_kg_per_m)
-    pending_feed_m=0.0
-    cumulative_inserted_m=0.0
-    cumulative_paid_out_m=0.0
-    rows=[]
+    pending_feed_m=0.0;cumulative_inserted_m=0.0;cumulative_paid_out_m=0.0
+    rows=[];nonfinite_count=0;integration_error=None
     for k in range(int(a.duration_s/a.dt_s)):
         requested=a.flow_m3_s*a.dt_s/a.tip_area_m2 if a.pressure_pa>=a.onset_pa else 0.0
         spool,sp=pay_out(spool,requested,reel)
         feed=sp.get("paid_out_m",0.0)
         pending_feed_m,step_inserted_m=release_insertable_feed(pending_feed_m,feed,line,cp)
-        cumulative_inserted_m+=step_inserted_m
-        cumulative_paid_out_m+=feed
-        dyn=line.step(a.dt_s,a.pressure_pa,a.tip_area_m2,cp,
-                      wall_y_m=cfg.get("wall_y_m"),wall_z_m=cfg.get("wall_z_m"))
-        rows.append({
-            "time_s":k*a.dt_s,"pressure_pa":a.pressure_pa,
+        cumulative_inserted_m+=step_inserted_m;cumulative_paid_out_m+=feed
+        try:
+            dyn=line.step(a.dt_s,a.pressure_pa,a.tip_area_m2,cp,
+                          wall_y_m=cfg.get("wall_y_m"),wall_z_m=cfg.get("wall_z_m"))
+            numeric_values=(dyn["max_speed_m_s"],dyn["max_curvature_1_m"],*line.positions_m.ravel(),*line.velocities_m_s.ravel())
+            if not all(math.isfinite(float(value)) for value in numeric_values):
+                raise FloatingPointError("non-finite value detected in state or telemetry")
+        except (FloatingPointError,OverflowError,ValueError) as exc:
+            nonfinite_count+=1
+            integration_error=f"{type(exc).__name__}: {exc}"
+            rows.append({"time_s":k*a.dt_s,"pressure_pa":a.pressure_pa,
+                "requested_feed_m":requested,"paid_out_m":feed,
+                "step_inserted_m":step_inserted_m,"cumulative_inserted_m":cumulative_inserted_m,
+                "pending_feed_m":pending_feed_m,"node_count":len(line.positions_m),
+                "max_speed_m_s":None,"max_curvature_1_m":None,"contact_count":None,
+                "spool_radius_m":sp.get("radius_m"),"spool_status":sp["status"],
+                "integration_substeps":None,"numerical_status":"BLOCKED",
+                "nonfinite_count":nonfinite_count,"error":integration_error,"evidence_level":"L1"})
+            break
+        rows.append({"time_s":k*a.dt_s,"pressure_pa":a.pressure_pa,
             "requested_feed_m":requested,"paid_out_m":feed,
-            "step_inserted_m":step_inserted_m,
-            "cumulative_inserted_m":cumulative_inserted_m,
-            "pending_feed_m":pending_feed_m,
-            "node_count":dyn["node_count"],
-            "max_speed_m_s":dyn["max_speed_m_s"],
-            "max_curvature_1_m":dyn["max_curvature_1_m"],
-            "contact_count":dyn["contact_count"],
-            "spool_radius_m":sp.get("radius_m"),
-            "spool_status":sp["status"],"evidence_level":"L1"})
-    out=Path(a.out)
-    out.mkdir(parents=True,exist_ok=True)
+            "step_inserted_m":step_inserted_m,"cumulative_inserted_m":cumulative_inserted_m,
+            "pending_feed_m":pending_feed_m,"node_count":dyn["node_count"],
+            "max_speed_m_s":dyn["max_speed_m_s"],"max_curvature_1_m":dyn["max_curvature_1_m"],
+            "contact_count":dyn["contact_count"],"spool_radius_m":sp.get("radius_m"),
+            "spool_status":sp["status"],"integration_substeps":dyn["integration_substeps"],
+            "numerical_status":"FINITE","nonfinite_count":nonfinite_count,
+            "error":None,"evidence_level":"L1"})
+    out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
+    fieldnames=["time_s","pressure_pa","requested_feed_m","paid_out_m","step_inserted_m",
+        "cumulative_inserted_m","pending_feed_m","node_count","max_speed_m_s",
+        "max_curvature_1_m","contact_count","spool_radius_m","spool_status",
+        "integration_substeps","numerical_status","nonfinite_count","error","evidence_level"]
     with (out/"r71_l1_telemetry.csv").open("w",newline="",encoding="utf-8") as f:
-        w=csv.DictWriter(f,fieldnames=list(rows[0]))
-        w.writeheader()
-        w.writerows(rows)
+        w=csv.DictWriter(f,fieldnames=fieldnames);w.writeheader();w.writerows(rows)
+    status=assess_run_status(reel.calibrated,nonfinite_count)
     report={
-        "model":"reduced-order centerline physical representation",
-        "evidence_level":"L1","material_level_eversion":False,
-        "spool_calibrated":reel.calibrated,
-        "spool_missing_calibration":reel.missing(),
-        "run_status":"SCREENING" if reel.calibrated else "BLOCKED",
+        "model":"reduced-order centerline physical representation","evidence_level":"L1",
+        "material_level_eversion":False,"spool_calibrated":reel.calibrated,
+        "spool_missing_calibration":reel.missing(),"run_status":status,
+        "nonfinite_count":nonfinite_count,"integration_error":integration_error,
+        "telemetry_rows":len(rows),
+        "finite_telemetry_rows":sum(1 for row in rows if row.get("numerical_status")=="FINITE"),
         "final_node_count":len(line.positions_m),
         "cumulative_inserted_m":cumulative_inserted_m,
-        "cumulative_paid_out_m":cumulative_paid_out_m,
-        "pending_feed_m":pending_feed_m,
+        "cumulative_paid_out_m":cumulative_paid_out_m,"pending_feed_m":pending_feed_m,
         "line_density_kg_per_m":cp.line_density_kg_per_m,
         "initial_centerline_mass_kg":cp.line_density_kg_per_m*0.30,
         "final_centerline_mass_kg":float(sum(line.lumped_node_masses_kg)),
         "mass_accounting":"lumped node masses are derived from measured line density times tributary rest length; not a fixed per-node mass",
         "payout_assumption":"PASSIVE_UNWIND: pay_out limits payout by available wound length but does not solve reel tension, holding torque, brake torque, or transient slip; payout dynamics are not validated",
         "centerline_parameter_provenance":provenance,
-        "length_source":"pressure-gated flow request, limited by variable-radius reel payout",
-        "integrator":"semi-implicit Euler; axial/bending/gravity/contact/friction forces",
-        "contact_law":"penalty normal force + tanh(v/v0) regularized friction",
-        "v0_m_s":cp.friction_v0_m_s,
+        "integrator":"semi-implicit Euler with adaptive internal substeps from axial/bending stiffness and minimum lumped mass; finite-state guard",
+        "contact_law":"penalty normal force + tanh(v/v0) regularized friction","v0_m_s":cp.friction_v0_m_s,
         "limitations":["clean-room node chain, no full Cosserat directors",
-                       "no membrane shell FEM or layer contact",
-                       "wall envelope is not imported blade CAD",
-                       "no measurement is inferred from defaults"]}
-    (out/"r71_l1_report.json").write_text(
-        json.dumps(report,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
-    print(json.dumps({
-        "run_status":report["run_status"],
+            "no membrane shell FEM or layer contact","wall envelope is not imported blade CAD",
+            "no measurement is inferred from defaults","adaptive substepping is a numerical stability measure, not material validation"]}
+    (out/"r71_l1_report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
+    print(json.dumps({"run_status":status,"nonfinite_count":nonfinite_count,
+        "finite_telemetry_rows":report["finite_telemetry_rows"],"telemetry_rows":len(rows),
         "final_node_count":report["final_node_count"],
         "cumulative_inserted_m":report["cumulative_inserted_m"],
         "cumulative_paid_out_m":report["cumulative_paid_out_m"],
-        "pending_feed_m":report["pending_feed_m"],
-        "missing_calibration":report["spool_missing_calibration"]},
-        ensure_ascii=False))
+        "pending_feed_m":report["pending_feed_m"],"integration_error":integration_error,
+        "missing_calibration":report["spool_missing_calibration"]},ensure_ascii=False))
 
 if __name__=="__main__":
     main()

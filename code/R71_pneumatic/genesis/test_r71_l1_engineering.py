@@ -6,7 +6,7 @@ from r71_spool_mechanism import (
     SpoolCalibration,SpoolState,wound_radius_m,pay_out,tension_ledger,calibration_template)
 from r71_centerline_dynamics import CenterlineParameters,CenterlineState
 from r71_engineering_verdict import evaluate
-from r71_l1_coupled_runner import release_insertable_feed
+from r71_l1_coupled_runner import release_insertable_feed,assess_run_status
 
 class T(unittest.TestCase):
     def cal(self):
@@ -35,12 +35,24 @@ class T(unittest.TestCase):
         self.assertGreater(len(s.positions_m),4)
     def test_dynamic_step_finite(self):
         p=CenterlineParameters(.0518,30,1e-4,.03,100,.2)
-        s=CenterlineState.straight(.3,5)
+        s=CenterlineState.straight(.3,8)
         s.set_line_density(p.line_density_kg_per_m)
-        s.step(.001,12000,.001,p)
-        self.assertTrue(__import__("numpy").isfinite(s.positions_m).all())
+        pending=0.0
+        for _ in range(200):
+            pending,inserted=release_insertable_feed(pending,5e-4*.01/1.96e-3,s,p)
+            dyn=s.step(.01,12000,1.96e-3,p)
+            self.assertTrue(__import__("numpy").isfinite(s.positions_m).all())
+            self.assertTrue(__import__("numpy").isfinite(s.velocities_m_s).all())
+            self.assertTrue(__import__("math").isfinite(dyn["max_speed_m_s"]))
+        self.assertGreater(len(s.positions_m),8)
+        self.assertEqual(assess_run_status(True,0),"SCREENING")
+        self.assertEqual(assess_run_status(True,1),"BLOCKED")
     def test_cli_template_contains_centerline(self):
-        self.assertIn("centerline",calibration_template())
+        cfg=calibration_template()
+        self.assertIn("centerline",cfg)
+        self.assertIsNone(cfg["centerline"]["line_density_kg_per_m"])
+        self.assertIn("parameter_provenance",cfg["centerline"])
+        self.assertIn("REQUIRED_MEASUREMENT",cfg["centerline"]["parameter_provenance"]["line_density_kg_per_m"])
     def test_subsegment_feed_is_accumulated_without_loss(self):
         p=CenterlineParameters(.0518,30,1e-4,.03,100,.2,
             min_segment_m=.005,max_segment_m=.025)
