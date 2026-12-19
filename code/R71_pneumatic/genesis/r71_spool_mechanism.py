@@ -114,7 +114,7 @@ def take_up(state,dt,pressure_pa,pressure_area_m2,cal):
     ledger=tension_ledger(pressure_pa,pressure_area_m2,state,cal)
     if ledger["status"]=="BLOCKED":
         return state,{**ledger,"taken_up_m":0.0}
-    tau_net=cal.motor_torque_limit_nm-ledger["tau_required_Nm"]-cal.viscous_drag_nms*state.omega_rad_s
+    tau_net=cal.motor_torque_limit_nm-ledger["tau_load_Nm"]-cal.viscous_drag_nms*state.omega_rad_s
     if tau_net<=0:
         return state,{**ledger,"status":"BLOCKED","taken_up_m":0.0,
                       "block_reason":"motor torque does not exceed load"}
