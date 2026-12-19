@@ -8,6 +8,8 @@ on:
       - "code/R71_pneumatic/genesis/r71_centerline_dynamics.py"
       - "code/R71_pneumatic/genesis/r71_l1_coupled_runner.py"
       - "code/R71_pneumatic/genesis/r71_spool_mechanism.py"
+      - "code/R71_pneumatic/genesis/r71_l1_working_mechanism.py"
+      - "code/R71_pneumatic/genesis/r71_engineering_verdict.py"
       - "code/R71_pneumatic/genesis/test_r71_l1_engineering.py"
       - ".github/workflows/r71-l1-regression.yml"
 

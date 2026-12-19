@@ -3,10 +3,15 @@
 """Deterministic unit tests; not Genesis or physical validation."""
 import unittest
 from r71_spool_mechanism import (
-    SpoolCalibration,SpoolState,wound_radius_m,pay_out,tension_ledger,calibration_template)
+    SpoolCalibration,SpoolState,wound_radius_m,pay_out,take_up,tension_ledger,calibration_template)
 from r71_centerline_dynamics import CenterlineParameters,CenterlineState
 from r71_engineering_verdict import evaluate
 from r71_l1_coupled_runner import release_insertable_feed,assess_run_status
+from r71_l1_working_mechanism import (
+    working_mechanism_template,build_working_mechanism_report,
+    recovery_assessment,obstacle_assessment,imaging_assessment,cavity_assessment,
+    architecture_comparison,
+)
 
 class T(unittest.TestCase):
     def cal(self):
@@ -98,6 +103,107 @@ class T(unittest.TestCase):
         self.assertEqual(evaluate(d)["criteria"][7]["status"],"BLOCKED")
         d["evidence"]={"test_plan_id":"PLAN-1"}
         self.assertEqual(evaluate(d)["criteria"][7]["status"],"SCREENING")
+
+
+    def mark_measured(self, section, keys):
+        section["evidence"] = {k: {"status": "MEASURED", "id": "TEST-" + k} for k in keys}
+
+    def complete_recovery_fixture(self):
+        cfg=working_mechanism_template()["recovery"]
+        cfg["spool_calibration"].update(self.cal().__dict__)
+        cfg["spool_state"]={"wound_length_m":1.0,"alpha_rad_s2":0.0}
+        cfg.update({"pressure_pa":12000.0,"pressure_area_m2":0.001,
+                    "min_tension_n":0.1,"max_line_resistance_n":50.0,
+                    "motor_torque_constant_nm_per_a":0.05,"max_motor_current_a":10.0,
+                    "cycle_dt_s":0.01,"requested_payout_m":0.005})
+        self.mark_measured(cfg,("reel_geometry","film_bending","friction",
+            "motor_characterization","tension_limits"))
+        return cfg
+
+    def test_shared_reel_ledger_round_trip_conserves_wound_length(self):
+        c=self.cal()
+        initial=2.0
+        state=SpoolState(wound_length_m=initial)
+        state,payout=pay_out(state,0.2,c)
+        self.assertEqual(payout["status"],"SCREENING")
+        radius_before=wound_radius_m(state,c)
+        state,winding=take_up(state,0.01,12000.0,0.001,c)
+        self.assertEqual(winding["status"],"SCREENING")
+        self.assertGreater(state.wound_length_m,1.8)
+        self.assertGreater(wound_radius_m(state,c),radius_before)
+        self.assertAlmostEqual(state.wound_length_m,
+            initial+state.total_taken_up_m-state.total_paid_out_m,places=7)
+
+    def test_recovery_gate_screens_only_with_measured_evidence(self):
+        result=recovery_assessment(self.complete_recovery_fixture())
+        self.assertEqual(result["status"],"SCREENING")
+        self.assertGreater(result["values"]["torque_margin_Nm"],0)
+        self.assertEqual(result["values"]["cycle_take_up_status"],"SCREENING")
+        self.assertAlmostEqual(result["values"]["cycle_ledger_conservation_residual_m"],0.0,places=8)
+        self.assertIn("J*alpha",result["values"]["torque_criterion"])
+        self.assertNotEqual(result["status"],"PASS")
+
+    def test_recovery_slack_and_jam_limits_fail_closed(self):
+        slack=self.complete_recovery_fixture()
+        slack["min_tension_n"]=100.0
+        self.assertEqual(recovery_assessment(slack)["status"],"FAIL")
+        jam=self.complete_recovery_fixture()
+        jam["max_motor_current_a"]=0.01
+        self.assertEqual(recovery_assessment(jam)["status"],"FAIL")
+
+    def test_numeric_obstacle_inputs_without_mu_wrinkle_evidence_block(self):
+        cfg=working_mechanism_template()["obstacle"]
+        cfg.update({"probe_diameter_mm":48.5,"step_height_mm":3.0,"wall_gap_mm":52.0,
+                    "pressure_pa":12000.0,"tip_area_m2":0.001,
+                    "stiffness_proxy_n_per_m":100.0,"mu_contact":0.2,"wrinkle_height_mm":0.5})
+        self.mark_measured(cfg,("step_and_gap_measurement","pressure_thrust_test"))
+        result=obstacle_assessment(cfg)
+        self.assertEqual(result["status"],"BLOCKED")
+        self.assertIsNotNone(result["values"]["tip_thrust_n"])
+        self.assertTrue(any("contact_friction" in x or "wrinkle_profile" in x
+                            for x in result["missing_evidence"]))
+
+    def test_imaging_proxy_requires_camera_pose_and_tether_calibration(self):
+        cfg=working_mechanism_template()["imaging"]
+        cfg.update({"tip_angle_deg":2.0,"tip_angular_velocity_deg_s":1.0,
+                    "feed_speed_m_s":0.01,"camera_fov_deg":70.0,"exposure_s":0.01,
+                    "working_distance_m":0.2,"max_blur_fraction":0.02,
+                    "measured_tether_drag_n":1.0,"allowable_tether_tension_n":5.0})
+        result=imaging_assessment(cfg)
+        self.assertEqual(result["status"],"BLOCKED")
+        self.assertIsNotNone(result["values"]["motion_blur_fraction_of_fov"])
+
+    def test_cavity_proxy_blocks_without_seal_and_weld_measurements(self):
+        cfg=working_mechanism_template()["cavity"]
+        cfg.update({"probe_diameter_mm":48.5,"cross_section_width_mm":55.0,
+                    "cross_section_height_mm":60.0,"working_pressure_pa":12000.0,
+                    "wall_thickness_mm":0.12,"required_clearance_mm":1.0,
+                    "leak_initial_pressure_pa":12000.0,"leak_final_pressure_pa":11800.0,
+                    "minimum_retention_ratio":0.95})
+        self.mark_measured(cfg,("cross_section_survey","wall_thickness_measurement","leak_test"))
+        result=cavity_assessment(cfg)
+        self.assertEqual(result["status"],"BLOCKED")
+        self.assertGreater(result["values"]["nominal_hoop_stress_pa"],0)
+        self.assertTrue(any("seal_measurement" in x or "weld_measurement" in x
+                            for x in result["missing_evidence"]))
+
+    def test_cart_comparison_is_explicitly_assumption_level(self):
+        result=architecture_comparison({})
+        self.assertEqual(result["status"],"SCREENING")
+        self.assertEqual(result["disclaimer"],"架构与包络级半定量对比，非同场台架实测")
+        self.assertTrue(all(x["vine_ratio"] is None and x["cart_ratio"] is None
+                            for x in result["rows"]))
+
+    def test_five_working_gates_integrate_without_pass_branch(self):
+        report=build_working_mechanism_report(working_mechanism_template())
+        self.assertEqual(len(report["criteria"]),5)
+        self.assertEqual(report["overall_status"],"BLOCKED")
+        self.assertEqual(report["criteria"][4]["status"],"SCREENING")
+        from r71_engineering_verdict import evaluate
+        verdict=evaluate({"working_mechanism":report})
+        self.assertEqual(len(verdict["criteria"]),13)
+        self.assertEqual(verdict["overall_status"],"BLOCKED")
+        self.assertFalse(any(x["status"]=="PASS" for x in verdict["criteria"]))
 
 if __name__=="__main__":
     unittest.main(verbosity=2)

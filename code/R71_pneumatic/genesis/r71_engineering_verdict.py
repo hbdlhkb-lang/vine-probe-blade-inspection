@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Eight-gate L1 screening; this tool cannot issue PASS and never promotes BLOCKED."""
+"""Base engineering gates plus optional L1 working-mechanism gates; never issues PASS."""
 from __future__ import annotations
 import argparse,json
 from pathlib import Path
@@ -37,12 +37,28 @@ def evaluate(d):
       row("膜材强度",(g.get("measured_allowable_stress_pa",0)/g["peak_stress_pa"]) if g.get("peak_stress_pa") else None,1.0,"allowable_stress / peak_stress",["material_batch_id","tensile_test_id"],"材料拉伸试验"),
       row("回收完整性",(h.get("measured_recovered_length_m",0)/h["initial_deployed_length_m"]) if h.get("initial_deployed_length_m") else None,1.0,"recovered_length / initial_deployed_length",["retraction_test_id"],"全行程实测"),
       row("泄漏保压",(i.get("final_pressure_pa",0)/i["initial_pressure_pa"]) if i.get("initial_pressure_pa") else None,i.get("minimum_retention_ratio"),"final_pressure / initial_pressure",["leak_test_id"],"试验方案给定保压阈值；必须绑定 evidence.test_plan_id","ge",("test_plan_id",))]
+    # Optional five-gate L1 working-mechanism bundle. PASS is prohibited at this evidence level.
+    wm=d.get("working_mechanism")
+    if isinstance(wm,dict):
+        for item in wm.get("criteria",[]):
+            raw_status=item.get("status","BLOCKED")
+            status=raw_status if raw_status in ("FAIL","BLOCKED","SCREENING") else "BLOCKED"
+            vals.append({
+                "criterion":"机构级-"+str(item.get("criterion","unnamed")),
+                "status":status,"evidence_level":"L1",
+                "value":item.get("values",item.get("rows")),
+                "threshold":None,"formula":item.get("formulas",{}),
+                "missing_evidence":item.get("missing_evidence",[]),
+                "evidence_id":None,"test_plan_id":None,
+                "threshold_note":item.get("rule",item.get("disclaimer","L1 screening only; no PASS")),
+            })
     overall="FAIL" if any(x["status"]=="FAIL" for x in vals) else ("BLOCKED" if any(x["status"]=="BLOCKED" for x in vals) else "SCREENING")
     return {"overall_status":overall,"evidence_level":"L1",
       "evidence_label":"reduced-order centerline physical representation",
       "threshold_policy":PROJECT,"measured_fields":{k:m.get(k) for k in ("k_pack","mu","plastic_yield_pa","evidence_id")},
       "rules":["This L1 gate emits SCREENING, FAIL, or BLOCKED only; it never emits PASS.",
-               "A BLOCKED item cannot be promoted to PASS.","Missing measurement provenance blocks the criterion."],
+               "A BLOCKED item cannot be promoted to PASS.","Missing measurement provenance blocks the criterion.",
+               "The five working-mechanism gates accept only FAIL, BLOCKED, or SCREENING; PASS is prohibited."],
       "criteria":vals}
 def markdown(r):
     s=["# R71 engineering verdict",f"Overall: **{r['overall_status']}**","",

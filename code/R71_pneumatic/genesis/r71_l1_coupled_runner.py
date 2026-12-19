@@ -6,6 +6,8 @@ import argparse,csv,json,math
 from pathlib import Path
 from r71_centerline_dynamics import CenterlineParameters,CenterlineState
 from r71_spool_mechanism import SpoolCalibration,SpoolState,pay_out
+from r71_engineering_verdict import evaluate
+from r71_l1_working_mechanism import build_working_mechanism_report
 
 def release_insertable_feed(pending_feed_m, feed_m, line, params):
     """Accumulate paid-out film; insert only whole min-segment quanta, preserving remainder."""
@@ -103,8 +105,13 @@ def main():
     with (out/"r71_l1_telemetry.csv").open("w",newline="",encoding="utf-8") as f:
         w=csv.DictWriter(f,fieldnames=fieldnames);w.writeheader();w.writerows(rows)
     status=assess_run_status(reel.calibrated,nonfinite_count)
+    working_mechanism=build_working_mechanism_report(cfg.get("working_mechanism",{}))
+    engineering_verdict=evaluate({"working_mechanism":working_mechanism})
     report={
-        "model":"reduced-order centerline physical representation","evidence_level":"L1",
+        "model":"reduced-order centerline physical representation",
+        "working_mechanism":working_mechanism,
+        "engineering_verdict":engineering_verdict,
+        "engineering_verdict_status":engineering_verdict["overall_status"],"evidence_level":"L1",
         "material_level_eversion":False,"spool_calibrated":reel.calibrated,
         "spool_missing_calibration":reel.missing(),"run_status":status,
         "nonfinite_count":nonfinite_count,"integration_error":integration_error,
@@ -127,7 +134,13 @@ def main():
             "_stable_substep_count uses average segment length h rather than h_min; on nonuniform meshes, the bending-stiffness upper bound is therefore not strictly conservative",
             "k_bound does not include wall-contact penalty stiffness or the damping stability contribution c*dt/m; instability under strong contact or high damping is not explicitly protected",
             "stability substep demand exceeds max_substeps is counted in nonfinite_count as a fail-closed blocking event; this count does not mean an IEEE NaN or Inf was actually observed",
-            "0.0518 kg/m, k_pack, friction coefficient mu, plastic_yield, membrane constitutive behavior, and motor inertia still require measurement; SCREENING is not evidence for L2/L3 or engineering acceptance"]}
+            "0.0518 kg/m, k_pack, friction coefficient mu, plastic_yield, membrane constitutive behavior, and motor inertia still require measurement; SCREENING is not evidence for L2/L3 or engineering acceptance",
+            "working-mechanism recovery, obstacle, imaging and cavity outputs are L1 parameterized proxies; physical gates remain BLOCKED without explicit MEASURED evidence records",
+            "recovery uses the shared variable-radius spool ledger and lumped tension/torque terms; it does not model belt compression, pressure-chamber collapse, tip retraction hardware, or validated transient slip",
+            "obstacle envelope is a 2-D step/clearance proxy; contact friction and wrinkle profile require project measurements; no wall-contact constitutive validation is claimed",
+            "imaging stability is a rigid-body angular/translation blur proxy; camera, pose and tether-pull calibration are not supplied by defaults",
+            "cavity adaptation uses a thin-wall nominal hoop-stress proxy; seal, weld, wall-thickness and leak-retention evidence remain required",
+            "cart comparison is an assumption-labelled architecture/envelope comparison, not same-course bench evidence or measured superiority"]}
     (out/"r71_l1_report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
     print(json.dumps({"run_status":status,"nonfinite_count":nonfinite_count,
         "finite_telemetry_rows":report["finite_telemetry_rows"],"telemetry_rows":len(rows),
@@ -135,7 +148,9 @@ def main():
         "cumulative_inserted_m":report["cumulative_inserted_m"],
         "cumulative_paid_out_m":report["cumulative_paid_out_m"],
         "pending_feed_m":report["pending_feed_m"],"integration_error":integration_error,
-        "missing_calibration":report["spool_missing_calibration"]},ensure_ascii=False))
+        "missing_calibration":report["spool_missing_calibration"],
+        "working_mechanism_status":working_mechanism["overall_status"],
+        "engineering_verdict_status":engineering_verdict["overall_status"]},ensure_ascii=False))
 
 if __name__=="__main__":
     main()
