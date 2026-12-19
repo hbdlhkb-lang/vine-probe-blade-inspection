@@ -3,6 +3,12 @@
 """H1 AABB broad-phase plus whole-assembly envelope screening; not CAD-native validation."""
 import argparse,json,os
 import numpy as np
+def vec3(value):
+ try:
+  arr=np.asarray(value,dtype=float)
+  return arr if arr.shape==(3,) and np.isfinite(arr).all() else None
+ except (TypeError,ValueError):
+  return None
 def main():
  p=argparse.ArgumentParser();p.add_argument("--input",required=True);p.add_argument("--out",default="r71_h1_clearance_report.json");a=p.parse_args()
  with open(a.input,encoding="utf-8") as f:data=json.load(f)
@@ -15,9 +21,9 @@ def main():
   if not c.get("bom_source") or "REPLACE" in str(c.get("bom_source")):errors.append(pid+": BOM source/revision required")
   mass=c.get("mass_kg"); com=c.get("com_world_m")
   if not isinstance(mass,(int,float)) or isinstance(mass,bool) or not np.isfinite(mass) or mass<=0:errors.append(pid+": measured/verified mass_kg required")
-  if com is None or np.asarray(com).shape!=(3,) or not np.isfinite(np.asarray(com,dtype=float)).all():errors.append(pid+": COM world coordinate required")
-  lo=np.asarray(c.get("bbox_min_m"),float);hi=np.asarray(c.get("bbox_max_m"),float)
-  if lo.shape!=(3,) or hi.shape!=(3,) or not np.isfinite(lo).all() or not np.isfinite(hi).all() or np.any(hi<=lo):
+  if vec3(com) is None:errors.append(pid+": COM world coordinate required")
+  lo=vec3(c.get("bbox_min_m"));hi=vec3(c.get("bbox_max_m"))
+  if lo is None or hi is None or np.any(hi<=lo):
    errors.append("invalid bounding box: "+pid);continue
   boxes.append((pid,lo,hi))
  if len(boxes)<1:errors.append("at least one valid component bounding box is required")
