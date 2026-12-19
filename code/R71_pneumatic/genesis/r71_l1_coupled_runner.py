@@ -2,10 +2,20 @@
 # -*- coding: utf-8 -*-
 """L1 headless coupling: pressure/flow -> calibrated reel payout -> inserted nodes -> force integration."""
 from __future__ import annotations
-import argparse,csv,json
+import argparse,csv,json,math
 from pathlib import Path
 from r71_centerline_dynamics import CenterlineParameters,CenterlineState
 from r71_spool_mechanism import SpoolCalibration,SpoolState,pay_out
+def release_insertable_feed(pending_feed_m, feed_m, line, params):
+ """Accumulate paid-out film until one minimum material segment can be inserted."""
+ pending=pending_feed_m+feed_m
+ quantum=params.min_segment_m
+ insertable=math.floor((pending+1e-12)/quantum)*quantum
+ if insertable<=0:
+  return pending,0.0
+ inserted=line.insert_material(insertable,params)
+ return max(0.0,pending-inserted),inserted
+
 def main():
  p=argparse.ArgumentParser()
  p.add_argument("--calibration",required=True);p.add_argument("--pressure-pa",type=float,required=True)
@@ -23,7 +33,7 @@ def main():
   inserted=line.insert_material(feed,cp) if feed>0 else 0.0
   dyn=line.step(a.dt_s,a.pressure_pa,a.tip_area_m2,cp,wall_y_m=cfg.get("wall_y_m"),wall_z_m=cfg.get("wall_z_m"))
   rows.append({"time_s":k*a.dt_s,"pressure_pa":a.pressure_pa,"requested_feed_m":requested,
-   "paid_out_m":feed,"inserted_m":inserted,"node_count":dyn["node_count"],
+   "paid_out_m":feed,"step_inserted_m":step_inserted_m,"cumulative_inserted_m":cumulative_inserted_m,\n   "pending_feed_m":pending_feed_m,"node_count":dyn["node_count"],
    "max_speed_m_s":dyn["max_speed_m_s"],"max_curvature_1_m":dyn["max_curvature_1_m"],
    "contact_count":dyn["contact_count"],"spool_radius_m":sp.get("radius_m"),
    "spool_status":sp["status"],"evidence_level":"L1"})
@@ -33,13 +43,13 @@ def main():
  report={"model":"reduced-order centerline physical representation","evidence_level":"L1",
   "material_level_eversion":False,"spool_calibrated":reel.calibrated,
   "spool_missing_calibration":reel.missing(),"run_status":"SCREENING" if reel.calibrated else "BLOCKED",
-  "final_node_count":len(line.positions_m),"inserted_material_m":line.inserted_length_m,
+  "final_node_count":len(line.positions_m),"cumulative_inserted_m":cumulative_inserted_m,\n  "cumulative_paid_out_m":cumulative_paid_out_m,"pending_feed_m":pending_feed_m,
   "length_source":"pressure-gated flow request, limited by variable-radius reel payout",
   "integrator":"semi-implicit Euler; axial/bending/gravity/contact/friction forces",
   "contact_law":"penalty normal force + tanh(v/v0) regularized friction","v0_m_s":cp.friction_v0_m_s,
   "limitations":["clean-room node chain, no full Cosserat directors","no membrane shell FEM or layer contact",
    "wall envelope is not imported blade CAD","no measurement is inferred from defaults"]}
  (out/"r71_l1_report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
- print(json.dumps({"run_status":report["run_status"],"inserted_material_m":report["inserted_material_m"],
+ print(json.dumps({"run_status":report["run_status"],"cumulative_inserted_m":report["cumulative_inserted_m"],"cumulative_paid_out_m":report["cumulative_paid_out_m"],\n  "pending_feed_m":report["pending_feed_m"],
   "missing_calibration":report["spool_missing_calibration"]},ensure_ascii=False))
 if __name__=="__main__":main()

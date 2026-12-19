@@ -4,7 +4,7 @@
 import unittest
 from r71_spool_mechanism import SpoolCalibration,SpoolState,wound_radius_m,pay_out,tension_ledger
 from r71_centerline_dynamics import CenterlineParameters,CenterlineState
-from r71_engineering_verdict import evaluate
+from r71_engineering_verdict import evaluate\nfrom r71_spool_mechanism import calibration_template\nfrom r71_l1_coupled_runner import release_insertable_feed
 class T(unittest.TestCase):
  def cal(self):
   return SpoolCalibration(width_m=.04,k_pack=.8,mu=.25,capstan_wrap_angle_rad=1.2,plastic_yield_pa=2e6,
@@ -24,6 +24,16 @@ class T(unittest.TestCase):
  def test_dynamic_step_finite(self):
   p=CenterlineParameters(.02,30,1e-4,.03,100,.2);s=CenterlineState.straight(.3,5)
   s.step(.001,12000,.001,p);self.assertTrue(__import__("numpy").isfinite(s.positions_m).all())
+ def test_cli_template_contains_centerline(self):
+  self.assertIn("centerline",calibration_template())
+ def test_subsegment_feed_is_accumulated_without_loss(self):
+  p=CenterlineParameters(.02,30,1e-4,.03,100,.2,min_segment_m=.005,max_segment_m=.025)
+  line=CenterlineState.straight(.3,8)
+  pending,inserted=release_insertable_feed(0.0,.00255,line,p)
+  self.assertAlmostEqual(inserted,0.0);self.assertAlmostEqual(pending,.00255)
+  pending,inserted=release_insertable_feed(pending,.00255,line,p)
+  self.assertAlmostEqual(inserted,.005,places=9);self.assertAlmostEqual(pending,.0001,places=9)
+  self.assertGreater(len(line.positions_m),8)
  def test_eight_gates_never_pass(self):
   r=evaluate({});self.assertEqual(len(r["criteria"]),8)
   self.assertEqual(r["overall_status"],"BLOCKED")
