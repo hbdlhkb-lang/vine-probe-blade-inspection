@@ -114,8 +114,6 @@ def simulate_coupled_retraction(cfg):
             if alpha_motor<=0.0:
                 blocked_reason="motor torque does not exceed reflected load; torque margin reached zero"
                 stalled=True
-                last=(r,omega_motor,current,tau_motor,transmitted_motor_torque,gearbox_output_torque,
-                      alpha_motor,tension,tau_line,tau_motor_load,ledger_force,ledger.get("status"))
                 break
             alpha_spool=alpha_motor/ratio
             omega_next=max(0.0,state.omega_rad_s+alpha_spool*h)
