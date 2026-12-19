@@ -35,7 +35,7 @@ def audit(x,k):
             d=segdist(*seg[i],*seg[j])
             if d<2*V.R_OUT:close.append({"segment_i":i,"segment_j":j,"distance_m":d})
     rr=radii(x)
-    lower=float(np.min(x[:,1]-(V.LOWER_Y+2*V.R_OUT)))
+    lower=float(np.min(x[:,1]-(V.LOWER_Y+V.R_OUT)))
     web=float(np.min(V.WEB_Z-np.abs(x[:,2])-V.R_OUT))
     return {"frame":k,"vertex_count":len(v),"expected_vertex_count":V.N_PATH*V.NR,
       "face_count":len(f),"finite_mesh":bool(np.isfinite(v).all() and f.min()>=0 and f.max()<len(v)),
