@@ -75,6 +75,9 @@ class R71CompleteRecoveryTests(unittest.TestCase):
         self.assertTrue(all(x["gearbox_efficiency"]==0.65 for x in geared["telemetry"]))
         self.assertLess(abs(geared["ledger_conservation_residual_m"]),1e-12)
         self.assertEqual(geared["status"],"BLOCKED")
+        self.assertEqual(geared["controller"]["motor_substeps_per_step"],100)
+        self.assertEqual(geared["controller"]["source_type"],"MISSING")
+        self.assertGreater(geared["telemetry"][-1]["tau_margin_motor_nm"],0.0)
         self.assertIsNone(geared["blocked_reason"])
 
     def test_gearbox_catalog_is_not_measured_and_missing_backlash_blocks(self):
