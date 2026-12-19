@@ -126,7 +126,7 @@ def advance_gas(g: GasState, dt: float) -> tuple[GasState, float, float, str]:
 
 # ----------------------------- 约束 QP 中心线求解（非预设）-----------------------------
 def solve_centerline(nodes: np.ndarray, dl: float, dt: float,
-                     obstacles: list[dict]) -> tuple[np.ndarray, dict]:
+                     obstacles: list[dict], bend_scale: float = 1.0) -> tuple[np.ndarray, dict]:
     """
     一步隐式 QP：柔顺样条 + 定长单元 + 末端沿当前切线生长 + 壁面/腹板/障碍不等式。
     用 scipy SLSQP（stage4 同款）。生长方向由当前切线决定——非预设。
@@ -135,7 +135,9 @@ def solve_centerline(nodes: np.ndarray, dl: float, dt: float,
     x = np.asarray(nodes, float).copy()
     n = x.shape[0]
     dof = 3 * n
-    k = 2.0e-3
+    if not np.isfinite(bend_scale) or bend_scale <= 0:
+        raise ValueError("bend_scale must be finite and > 0")
+    k = 2.0e-3 * float(bend_scale)
     H = np.eye(dof)
     gvec = -x.reshape(-1)
     for i in range(1, n - 1):
@@ -219,6 +221,8 @@ def solve_centerline(nodes: np.ndarray, dl: float, dt: float,
     info = {
         "qp_ok": ok, "status": int(res.status), "message": str(res.message),
         "contact_proxy": float(np.min(gaps)) if gaps.size else 0.0,
+        "nit": int(getattr(res, "nit", -1)),
+        "objective": float(res.fun) if np.isfinite(res.fun) else None,
     }
     return x, info
 
