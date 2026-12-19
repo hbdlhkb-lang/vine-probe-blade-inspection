@@ -214,12 +214,12 @@ class T(unittest.TestCase):
                   "min_tension_n":0.001,"max_line_resistance_n":10.0,
                   "parameter_provenance":{
                       "current_limit_a":"ASSUMPTION; driver current limit not verified",
-                      "k_pack":"ASSUMPTION; not measured",
-                      "mu":"ASSUMPTION; not measured",
-                      "plastic_yield_pa":"ASSUMPTION; not measured",
-                      "film_thickness_m":"ASSUMPTION; nominal film thickness",
-                      "spool_inertia_kg_m2":"ASSUMPTION; motor rotor inertia only",
-                      "pressure_area_m2":"ASSUMPTION; no pressurized validation"
+                      "k_pack":"MISSING",
+                      "mu":"MISSING",
+                      "plastic_yield_pa":"MISSING",
+                      "film_thickness_m":"MISSING",
+                      "spool_inertia_kg_m2":"MISSING",
+                      "pressure_area_m2":"MISSING"
                   }})
         c["spool_calibration"].update({"core_radius_m":0.0425,"width_m":0.085,
             "k_pack":0.8,"mu":0.25,"capstan_wrap_angle_rad":0.5,
@@ -233,7 +233,7 @@ class T(unittest.TestCase):
 
     def test_catalog_motor_values_are_labeled_not_measured(self):
         m=catalog_motor()
-        self.assertEqual(m["classification"],"CATALOG_MANUAL")
+        self.assertEqual(m["classification"],"MISSING")
         self.assertAlmostEqual(m["kt_nm_a"],0.00973)
         self.assertAlmostEqual(m["terminal_resistance_ohm"],0.335)
         self.assertAlmostEqual(m["rotor_inertia_kg_m2"],9.06e-7)
