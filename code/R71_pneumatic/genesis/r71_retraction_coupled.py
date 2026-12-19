@@ -17,6 +17,7 @@ GEARBOX_CATALOG = {
         "model": "GPX22HP 111:1",
         "ratio": 111.0,
         "efficiency": 0.65,
+        "max_output_torque_nm": 3.3,
         "source_type": "CATALOG_MANUAL",
         "doc_ref": "User-provided Muse catalog-check receipt; GPX22HP 111:1, efficiency 65%",
         "calibration_run_id": None,
@@ -38,6 +39,7 @@ def simulate_coupled_retraction(cfg):
         "source_type": "ASSUMPTION",
         "doc_ref": None,
         "calibration_run_id": None,
+        "max_output_torque_nm": None,
         "note": "Direct-drive assumption; no gearbox selected."
     }
     if gearbox_name and gearbox is None:
@@ -98,7 +100,14 @@ def simulate_coupled_retraction(cfg):
         tension=max(float(resistance),float(ledger_force or 0.0))
         tau_line=r*tension
         tau_motor_load=tau_line/(ratio*eta)
-        alpha_motor=(tau_motor-tau_motor_load-viscous*omega_motor)/J_reflected
+        # Motor continuous torque and gearbox output rating are explicit torque caps.
+        motor_continuous_limit=float(motor.get("rated_continuous_torque_nm",float("inf")))
+        transmitted_motor_torque=min(tau_motor,motor_continuous_limit)
+        gearbox_output_torque=transmitted_motor_torque*ratio*eta
+        if gearbox.get("max_output_torque_nm") is not None:
+            gearbox_output_torque=min(gearbox_output_torque,float(gearbox["max_output_torque_nm"]))
+            transmitted_motor_torque=gearbox_output_torque/(ratio*eta)
+        alpha_motor=(transmitted_motor_torque-tau_motor_load-viscous*omega_motor)/J_reflected
         if alpha_motor <= 0.0:
             blocked_reason="motor torque does not exceed reflected load; torque margin reached zero"
             break
@@ -116,7 +125,10 @@ def simulate_coupled_retraction(cfg):
             total_paid_out_m=state.total_paid_out_m,
             total_taken_up_m=state.total_taken_up_m+taken)
         rows.append({"time_s":(k+1)*dt,"voltage_v":voltage,"current_a":current,
-            "motor_torque_nm":tau_motor,"motor_omega_rad_s":omega_motor,
+            "motor_torque_nm":tau_motor,"transmitted_motor_torque_nm":transmitted_motor_torque,
+            "gearbox_output_torque_nm":gearbox_output_torque,
+            "motor_omega_rad_s":omega_motor,"gearbox_ratio":ratio,
+            "gearbox_efficiency":eta,
             "spool_omega_rad_s":omega_next,"alpha_motor_rad_s2":alpha_motor,
             "radius_m":r,"line_speed_m_s":r*omega_next,
             "taken_up_step_m":taken,"wound_length_m":wound,
@@ -139,6 +151,10 @@ def simulate_coupled_retraction(cfg):
         source=prov.get(key,"MISSING")
         evidence[key]={"source_type":source if source in ("MEASURED","CATALOG_MANUAL","ASSUMPTION") else "MISSING",
             "doc_ref":prov.get(key+"_doc_ref"),"calibration_run_id":prov.get(key+"_calibration_run_id")}
+    if gearbox_name:
+        evidence["gearbox_ratio"]={"source_type":"CATALOG_MANUAL","doc_ref":gearbox["doc_ref"],"calibration_run_id":None}
+        evidence["gearbox_efficiency"]={"source_type":"CATALOG_MANUAL","doc_ref":gearbox["doc_ref"],"calibration_run_id":None}
+        evidence["gearbox_backlash"]={"source_type":"MISSING","doc_ref":None,"calibration_run_id":None}
     missing_measured=[k for k in required_measured if evidence[k]["source_type"]!="MEASURED"]
     if gearbox["source_type"]!="MEASURED":
         missing_measured += ["gearbox_ratio","gearbox_efficiency","gearbox_backlash"]
@@ -155,21 +171,26 @@ def simulate_coupled_retraction(cfg):
         "motor_equations":{
             "current_a":"I=clip((V-ke*omega_motor)/R, +/- current_limit)",
             "torque_nm":"tau_motor=kt*I",
-            "angular_acceleration":"alpha_motor=(tau_motor-tau_load-b_ref*omega_motor)/J_eq",
+            "angular_acceleration":"alpha_motor=(tau_transmitted-tau_load-b_ref*omega_motor)/J_eq",
+            "gearbox_output":"tau_out=min(tau_transmitted*ratio*eta, gearbox_continuous_output_limit)",
+            "motor_continuous_limit":"tau_transmitted<=rated_continuous_torque_nm",
             "line_speed":"v=r(L)*omega_spool"
         },
         "dynamic_model":{
             "electrical":"I=clip((V-ke*omega_motor)/R, +/- current_limit)",
             "motor_torque":"tau_motor=kt*I",
+            "transmitted_torque":"tau_transmitted=min(tau_motor, motor_continuous_limit, gearbox_output_limit/(ratio*eta))",
+            "gearbox_output":"tau_out=min(tau_transmitted*ratio*eta, 3.3 Nm catalog rating)",
             "reflected_inertia":"J_eq=J_rotor+J_spool/ratio^2",
             "angular_acceleration":"alpha_motor=(tau_motor-r*T/(ratio*eta)-b_ref*omega_motor)/J_eq",
             "line_speed":"v=r(L)*omega_spool; omega_spool=omega_motor/ratio",
             "position_control":"PI position loop with velocity damping and voltage/current saturation",
-            "contact_feedback":"measured line_resistance_n combined with pressure/bending/capstan ledger force"
+            "contact_feedback":"explicit line_resistance_n feedback combined with pressure/bending/capstan ledger force; source provenance remains fail-closed"
         },
         "reproduction_note":"A run without line_resistance_n is BLOCKED. The 0.249 N input is a MODEL_DERIVED_FROM_PRIOR_RUN estimate, not a bench measurement; it must be supplied explicitly with that provenance and cannot clear the evidence gate.",
         "limitations":["L1 lumped electromechanical/reel model only; not material eversion",
-            "line resistance is treated as a measured feedback input, not a validated distributed wall-contact law",
+            "line_resistance_n is an explicit MODEL_DERIVED_FROM_PRIOR_RUN input in R11 replay, not a bench measurement or validated distributed wall-contact law",
             "gearbox backlash and load-dependent efficiency are not modeled",
+            "gearbox output torque is limited by both the 3.3 Nm catalog gearbox rating and the DCX22L catalog continuous motor torque; driver/thermal continuous-current limits remain unvalidated",
             "CATALOG_MANUAL is not MEASURED; overall recovery cannot PASS",
             "no pressure-chamber transient, membrane wrinkling, Brazier flattening, weld stress, inter-layer slip or actual blade contact model"]}
