@@ -79,6 +79,8 @@ class T(unittest.TestCase):
         self.assertEqual(evaluate(base)["criteria"][4]["status"],"FAIL")
         base["clearance"]["minimum_measured_clearance_m"]=0.002
         self.assertEqual(evaluate(base)["criteria"][4]["status"],"SCREENING")
+        base["evidence"]["required_clearance_margin_m"]=0.0
+        self.assertEqual(evaluate(base)["criteria"][4]["status"],"BLOCKED")
     def test_leak_gate_requires_evidence_test_plan_id(self):
         d={"measured":{"evidence_id":"E1","leak_test_id":"L1"},"leak":{"initial_pressure_pa":100,"final_pressure_pa":100,"minimum_retention_ratio":.9}}
         self.assertEqual(evaluate(d)["criteria"][7]["status"],"BLOCKED")

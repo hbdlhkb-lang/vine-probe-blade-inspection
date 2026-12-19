@@ -43,6 +43,8 @@ def main():
     reel=SpoolCalibration.from_json(a.calibration)
     center_cfg=dict(cfg["centerline"])
     provenance=center_cfg.pop("parameter_provenance",{})
+    if "node_mass_kg" in center_cfg:
+        raise SystemExit("Legacy centerline.node_mass_kg is no longer supported; replace it with measured line_density_kg_per_m.")
     if center_cfg.get("line_density_kg_per_m") is None:
         raise SystemExit("centerline.line_density_kg_per_m is required from a measured specimen; template assumptions are not calibration")
     cp=CenterlineParameters(**center_cfg)

@@ -13,6 +13,8 @@ def evaluate(d):
     def row(name,val,threshold,formula,required,note,op="ge",extra_missing=()):
         missing=[k for k in required if m.get(k) is None]
         missing.extend(k for k in extra_missing if not evidence.get(k))
+        if op=="ge_positive_margin" and threshold is not None and threshold<=0:
+            missing.append("required_clearance_margin_m must be > 0")
         if not eid: missing.append("evidence_id")
         if val is None or threshold is None or missing: status="BLOCKED"
         else:
