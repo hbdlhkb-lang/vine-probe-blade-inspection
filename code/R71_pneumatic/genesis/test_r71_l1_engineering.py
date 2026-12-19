@@ -7,7 +7,7 @@ from r71_centerline_dynamics import CenterlineParameters,CenterlineState
 from r71_engineering_verdict import evaluate
 class T(unittest.TestCase):
  def cal(self):
-  return SpoolCalibration(width_m=.04,k_pack=.8,mu=.25,plastic_yield_pa=2e6,
+  return SpoolCalibration(width_m=.04,k_pack=.8,mu=.25,capstan_wrap_angle_rad=1.2,plastic_yield_pa=2e6,
    film_width_m=.04,film_thickness_m=.00046,spool_inertia_kg_m2=.002,motor_torque_limit_nm=1.5)
  def test_missing_blocks(self):
   c=SpoolCalibration();s=SpoolState(1)
