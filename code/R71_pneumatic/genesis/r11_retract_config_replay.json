@@ -34,6 +34,8 @@
     "gearbox_ratio": "MISSING",
     "gearbox_efficiency": "MISSING",
     "gearbox_backlash": "MISSING",
+    "current_limit_a": "MISSING",
+    "voltage_limit_v": "MISSING",
     "controller_gains_source_type": "MISSING"
   }
 }
