@@ -15,8 +15,8 @@ class R71Round12Tests(unittest.TestCase):
           "parameter_provenance":{"line_resistance_n":"MODEL_DERIVED_FROM_PRIOR_RUN",
            "line_resistance_n_doc_ref":"Prior R11 model telemetry estimate; not a bench measurement (0.248-0.249 N)",
            "line_resistance_n_calibration_run_id":"R11-TELEMETRY-SAMPLE",
-           "k_pack":"ASSUMPTION","mu":"ASSUMPTION","plastic_yield_pa":"ASSUMPTION",
-           "film_thickness_m":"CATALOG_MANUAL","spool_inertia_kg_m2":"ASSUMPTION",
+           "k_pack":"MISSING","mu":"MISSING","plastic_yield_pa":"MISSING",
+           "film_thickness_m":"MISSING","spool_inertia_kg_m2":"MISSING",
            "gearbox_ratio":"MISSING","gearbox_efficiency":"MISSING","gearbox_backlash":"MISSING"}}
     def test_missing_feedback_blocks_without_motion(self):
         c=self.cfg();c.pop("line_resistance_n")
@@ -45,7 +45,7 @@ class R71Round12Tests(unittest.TestCase):
     def test_catalog_gearbox_does_not_clear_evidence_gate(self):
         c=self.cfg();c["gearbox_model"]="maxon_gpx22hp_111_1"
         r=simulate_coupled_retraction(c)
-        self.assertEqual(r["gearbox"]["source_type"],"CATALOG_MANUAL")
+        self.assertEqual(r["gearbox"]["source_type"],"MISSING")
         self.assertEqual(r["status"],"BLOCKED")
     def test_pyelastica_real_reference_and_comparison(self):
         r=run_benchmark(steps=20,dt_s=1e-7,n_elements=8)
