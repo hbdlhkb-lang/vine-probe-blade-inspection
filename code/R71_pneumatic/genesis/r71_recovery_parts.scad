@@ -4,7 +4,7 @@
 // Timing pulley/belt below are envelope placeholders; no standard tooth profile is claimed.
 
 $fn = 96;
-part = "reel_core"; // reel_core, flange, guide_pulley, pressure_roller, anti_jam, timing_pulley_blank, belt_envelope
+part = "reel_core"; // reel_core, flange, bearing_carrier, guide_pulley, pressure_roller, anti_jam, timing_pulley_blank, belt_envelope
 
 // Shared reel envelope (mm)
 core_d = 85;
@@ -55,6 +55,15 @@ module flange() {
                 cylinder(d=mount_hole_d,h=flange_t+1);
     }
 }
+module bearing_carrier() {
+    difference() {
+        cylinder(d=28,h=8);
+        translate([0,0,8-5.2]) cylinder(d=16.2,h=5.7);
+        translate([0,0,-0.5]) cylinder(d=5.2,h=9);
+        for (a=[0:120:240])
+            rotate([0,0,a]) translate([11,0,-0.5]) cylinder(d=3.2,h=9);
+    }
+}
 module guide_pulley() {
     difference() {
         cylinder(d=guide_d,h=guide_face_w);
@@ -93,6 +102,7 @@ module belt_envelope() {
 }
 if (part=="reel_core") reel_core();
 else if (part=="flange") flange();
+else if (part=="bearing_carrier") bearing_carrier();
 else if (part=="guide_pulley") guide_pulley();
 else if (part=="pressure_roller") pressure_roller();
 else if (part=="anti_jam") anti_jam();
