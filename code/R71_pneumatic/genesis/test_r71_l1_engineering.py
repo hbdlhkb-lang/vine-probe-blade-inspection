@@ -260,6 +260,7 @@ class T(unittest.TestCase):
         self.assertEqual(p["guide_pulley"]["diameter"],20.0)
         self.assertEqual(p["layout"]["length_gate"],"BLOCKED_PENDING_CAD")
         self.assertEqual(p["layout"]["package_target_100mm"],"NOT_CLAIMED")
+        self.assertEqual(p["layout"]["coaxial_series"],"BLOCKED; expected 115-140 mm lower-bound band from supplied Gemini review")
 
 
     def test_retract_cli_does_not_require_growth_arguments(self):
@@ -277,6 +278,14 @@ class T(unittest.TestCase):
             report=json.loads((out/"r71_retraction_report.json").read_text(encoding="utf-8"))
             self.assertEqual(report["status"],"BLOCKED")
             self.assertEqual(report["engineering_verdict_status"],"BLOCKED")
+            parts=json.loads((out/"r71_retraction_parts.json").read_text(encoding="utf-8"))
+            self.assertEqual(parts["layout"]["package_target_100mm"],"NOT_CLAIMED")
+
+    def test_catalog_electrical_model_rejects_4888_and_4868_mixing(self):
+        for model in ("maxon_4888","maxon_4868"):
+            with self.subTest(model=model):
+                with self.assertRaises(ValueError):
+                    catalog_motor(model)
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
