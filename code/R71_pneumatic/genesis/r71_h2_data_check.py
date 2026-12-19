@@ -22,12 +22,14 @@ def main():
   if finite_nonnegative(onset) and finite_nonnegative(burst) and onset>=burst:errors.append(material+" onset pressure must be below burst pressure")
   friction=values.get("static_friction") is not None or values.get("dynamic_friction") is not None
   ft=values.get("friction_test") or {}
+  if not isinstance(ft,dict):errors.append(material+".friction_test must be an object");ft={}
   if friction:
    if ft.get("counterface") not in ENUMS["counterface"]:errors.append(material+".friction_test.counterface must be one of "+str(sorted(ENUMS["counterface"])))
    if not isinstance(ft.get("orientation"),str) or not ft.get("orientation","").strip():errors.append(material+".friction_test.orientation is required")
    if not finite_nonnegative(ft.get("normal_load_N")):errors.append(material+".friction_test.normal_load_N must be finite and non-negative")
   if values.get("leakage_rate_L_min") is not None:
    lt=values.get("leakage_test") or {}
+   if not isinstance(lt,dict):errors.append(material+".leakage_test must be an object");lt={}
    if not finite_nonnegative(lt.get("test_pressure_kPa")):errors.append(material+".leakage_test.test_pressure_kPa is required and non-negative")
    if lt.get("method") not in ENUMS["leakage_method"]:errors.append(material+".leakage_test.method is invalid")
   if values.get("burst_pressure_kPa_gauge") is not None and values.get("burst_location") not in ENUMS["burst_location"]:
@@ -35,6 +37,7 @@ def main():
   if values.get("onset_pressure_kPa_gauge") is not None and values.get("onset_method") not in ENUMS["onset_method"]:
    errors.append(material+".onset_method must identify first-everting or prewrinkle-then-everting")
  record=data.get("measurement_record",{})
+ if not isinstance(record,dict):errors.append("measurement_record must be an object");record={}
  if filled and not all(record.get(k) not in (None,"") for k in ("sample_id","test_date","method","raw_data_uri")):
   errors.append("filled measurements require sample_id, test_date, method and raw_data_uri")
  report={"track":"H2","input":os.path.abspath(a.input),"filled_numeric_fields":filled,"valid":not errors,"errors":errors,
