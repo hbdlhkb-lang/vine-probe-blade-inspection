@@ -261,5 +261,22 @@ class T(unittest.TestCase):
         self.assertEqual(p["layout"]["length_gate"],"BLOCKED_PENDING_CAD")
         self.assertEqual(p["layout"]["package_target_100mm"],"NOT_CLAIMED")
 
+
+    def test_retract_cli_does_not_require_growth_arguments(self):
+        import json, subprocess, sys, tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            cfg=root/"retract.json"
+            cfg.write_text(json.dumps(retraction_template()),encoding="utf-8")
+            out=root/"out"
+            result=subprocess.run([sys.executable,"r71_l1_coupled_runner.py",
+                "--retract","--retract-config",str(cfg),"--out",str(out)],
+                cwd=Path(__file__).resolve().parent,capture_output=True,text=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stderr)
+            report=json.loads((out/"r71_retraction_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["status"],"BLOCKED")
+            self.assertEqual(report["engineering_verdict_status"],"BLOCKED")
+
 if __name__=="__main__":
     unittest.main(verbosity=2)

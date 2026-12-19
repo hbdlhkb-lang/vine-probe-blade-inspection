@@ -32,13 +32,13 @@ def assess_run_status(spool_calibrated, nonfinite_count):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--calibration",required=True)
-    p.add_argument("--pressure-pa",type=float,required=True)
-    p.add_argument("--flow-m3-s",type=float,required=True)
-    p.add_argument("--onset-pa",type=float,required=True)
+    p.add_argument("--calibration")
+    p.add_argument("--pressure-pa",type=float)
+    p.add_argument("--flow-m3-s",type=float)
+    p.add_argument("--onset-pa",type=float)
     p.add_argument("--duration-s",type=float,default=2)
     p.add_argument("--dt-s",type=float,default=.002)
-    p.add_argument("--tip-area-m2",type=float,required=True)
+    p.add_argument("--tip-area-m2",type=float)
     p.add_argument("--initial-wound-length-m",type=float,default=0)
     p.add_argument("--out",default="r71_l1_run")
     p.add_argument("--retract",action="store_true",help="run catalog-driven L1 take-up closed loop")
@@ -59,6 +59,9 @@ def main():
         (out/"r71_retraction_parts.json").write_text(json.dumps(retract_report["parts"],indent=2,ensure_ascii=False)+"\\n",encoding="utf-8")
         print(json.dumps({"retraction_status":retract_report["status"],"recovered_m":retract_report["recovered_m"],"ledger_conservation_residual_m":retract_report.get("ledger_conservation_residual_m"),"blocked_reason":retract_report.get("blocked_reason")},ensure_ascii=False))
         return
+    missing_cli=[name for name,value in (("--calibration",a.calibration),("--pressure-pa",a.pressure_pa),("--flow-m3-s",a.flow_m3_s),("--onset-pa",a.onset_pa),("--tip-area-m2",a.tip_area_m2)) if value is None]
+    if missing_cli:
+        raise SystemExit("normal growth mode requires: "+", ".join(missing_cli))
     cfg=json.loads(Path(a.calibration).read_text(encoding="utf-8"))
     if "centerline" not in cfg:
         raise SystemExit(
