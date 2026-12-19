@@ -6,6 +6,7 @@ import argparse, csv, json, math, os, time
 import numpy as np
 
 import r71_genesis_vine_system as V
+import r71_retraction_motor as M
 
 
 def obstacle_specs():
@@ -138,14 +139,43 @@ def main():
     t0 = time.time()
     grown_x = V.L_INITIAL
     retract = 0.0
+    # 真实卷筒回收电机状态(与生长解耦):从最终部属长度收回到 L_INITIAL。
+    # 回收触发点仍按时间分段(工程演示),但一旦触发,回收速度/电流/转矩
+    # 全部由电机动力学方程解出,不再是预设的 0.5 m/s。
+    RETRACT_START = int(0.8 * n_steps)
+    motor = None
+    motor_tel = {"u_V": 0.0, "i_A": 0.0, "tau_m_Nm": 0.0,
+                 "v_retract_mps": 0.0, "t_line": 0.0}
 
     for step in range(n_steps + 1):
         t = step * args.dt
         gas, dl, q_lmin, phase = V.advance_gas(gas, args.dt)
-        if dl > 0:
-            nodes, qinfo = V.solve_centerline(nodes, dl, args.dt, obstacles)
+
+        retract_step = 0.0
+        if step > RETRACT_START:
+            # 回收阶段:关泵停止生长(生长量置零),由电机动力学决定回拉量。
+            dl = 0.0
+            phase = "RETRACTING"
+            if motor is None:
+                # 电机接管时的部署长度 = 当前已生长长度
+                motor = M.MotorState(theta=0.0, omega=0.0,
+                                     deployed=float(grown_x - retract),
+                                     v_prev=0.0, integ=0.0)
+            deployed_before = motor.deployed
+            motor, mt = M.step_motor(motor, M.U_MAX, args.dt,
+                                     target=V.L_INITIAL, deployed_min=V.L_INITIAL)
+            retract_step = deployed_before - motor.deployed
+            retract += retract_step
+            motor_tel = mt
+        net_dl = dl - retract_step
+        if abs(net_dl) > 1e-9:
+            nodes, qinfo = V.solve_centerline(nodes, net_dl, args.dt, obstacles)
         else:
             qinfo = {"qp_ok": True, "status": 0, "message": "pressurizing", "contact_proxy": 0.0}
+        if retract_step > 0:
+            # 回收把气体排出，体积随部署长度减小；压力保持求解得到的当前值。
+            gas.volume = max(V.V0, gas.volume - V.A_GAS * retract_step)
+            gas.mass = gas.p_abs * gas.volume / (V.R_AIR * V.T_GAS)
         grown_x += dl
         verts, faces = V.build_vine_mesh(nodes, grown_x=grown_x, retract=retract)
         vine.set_vverts(verts)
@@ -162,10 +192,9 @@ def main():
         side_look = np.asarray(tip3) - 0.16 * tang
         cam_side.set_pose(pos=tuple(float(v) for v in side_pos),
                           lookat=tuple(float(v) for v in side_look))
-        if step > int(0.8 * n_steps):
-            retract += 0.5 * args.dt
-            ang = retract * 4.0
-            spool.set_quat((0.0, 0.0, math.sin(ang * 0.5), math.cos(ang * 0.5)))
+        # 卷筒转角 = 电机状态积分出的真实角(由电机动力学解出,非预设)。
+        ang = motor.theta if motor is not None else (retract / M.R_SPOOL)
+        spool.set_quat((0.0, 0.0, math.sin(ang * 0.5), math.cos(ang * 0.5)))
         scene.step()
         if (not args.no_render) and (step % 10 == 0):
             rgb, depth, seg, normal = cam_tip.render(rgb=True, depth=True,
@@ -185,6 +214,7 @@ def main():
             "p_gauge_Pa": round(gas.p_g, 1), "phase": phase,
             "Q_free_L_min": round(q_lmin, 3),
             "grown_length_m": round(grown_x, 4),
+            "deployed_length_m": round(max(V.L_INITIAL, grown_x - retract), 4),
             "centerline_len_m": round(chain_len, 4),
             "tip_x_mm": round(float(nodes[-1, 0]) * 1000, 3),
             "tip_y_mm": round(float(nodes[-1, 1]) * 1000, 3),
@@ -192,6 +222,11 @@ def main():
             "qp_ok": int(qinfo["qp_ok"]),
             "contact_proxy": round(float(qinfo["contact_proxy"]), 4),
             "retract_m": round(retract, 4),
+            "motor_u_V": round(float(motor_tel["u_V"]), 3),
+            "motor_i_A": round(float(motor_tel["i_A"]), 3),
+            "motor_tau_Nm": round(float(motor_tel["tau_m_Nm"]), 5),
+            "motor_v_mps": round(float(motor_tel["v_retract_mps"]), 5),
+            "tension_N": round(float(motor_tel["t_line"]), 4),
         })
         if step % 25 == 0:
             print(f"t={t:5.2f}s p={gas.p_g/1000:5.2f}kPa L={grown_x:5.3f}m "
@@ -204,9 +239,14 @@ def main():
         "model": "Genesis 1.6 solver-driven vine structure + real camera imaging",
         "structure": "swept double-wall tube (OD50/ID48.5), open tip, fold lip, inner tail",
         "driver": "gas closure + constrained QP centerline (non-prescribed)",
-        "not_claimed": "no point-wise material eversion; reduced/kinematic structure",
+        "retraction": "lumped DC-motor + spool + line tension dynamics (voltage/current/torque solved, not fixed 0.5 m/s)",
+        "not_claimed": "no point-wise material eversion; reduced/kinematic structure; retraction trigger still time-phased",
         "duration_s": args.duration, "dt_s": args.dt,
-        "final_length_m": grown_x, "final_tip_x_mm": float(nodes[-1, 0]) * 1000,
+        "final_grown_length_m": grown_x,
+        "final_retract_m": retract,
+        "final_deployed_length_m": max(V.L_INITIAL, grown_x - retract),
+        "final_length_m": max(V.L_INITIAL, grown_x - retract),
+        "final_tip_x_mm": float(nodes[-1, 0]) * 1000,
         "qp_all_ok": all(r["qp_ok"] for r in rows),
         "frames": len([f for f in os.listdir(frames_dir) if f.startswith("tip_")]),
         "side_frames": len([f for f in os.listdir(frames_dir) if f.startswith("side_")]),
