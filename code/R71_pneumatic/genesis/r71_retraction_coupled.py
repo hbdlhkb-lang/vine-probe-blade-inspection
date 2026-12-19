@@ -77,6 +77,8 @@ def simulate_coupled_retraction(cfg):
     J_spool=float(cal.spool_inertia_kg_m2)
     J_reflected=J_motor+J_spool/(ratio*ratio)
     viscous=float(cal.viscous_drag_nms)/(ratio*ratio)
+    motor_substeps=max(1,int(cfg.get("motor_substeps_per_step",1)))
+    h=dt/motor_substeps
     nsteps=int(math.ceil(duration/dt))
     for k in range(nsteps):
         r=wound_radius_m(state,cal)
@@ -85,61 +87,66 @@ def simulate_coupled_retraction(cfg):
         remaining=target-state.wound_length_m
         if remaining<=1e-10: break
         integral=max(-2.0,min(2.0,integral+remaining*dt))
-        omega_motor=state.omega_rad_s*ratio
         line_speed=r*state.omega_rad_s
         voltage=max(0.0,min(float(cfg["voltage_limit_v"]),
             kp*remaining+ki*integral-kd*line_speed))
-        current=max(-float(cfg["current_limit_a"]),min(float(cfg["current_limit_a"]),
-            (voltage-float(motor["ke_vs_rad"])*omega_motor)/
-            float(motor["terminal_resistance_ohm"])))
-        tau_motor=float(motor["kt_nm_a"])*current
-        ledger=tension_ledger(float(cfg["pressure_pa"]),float(cfg["pressure_area_m2"]),state,cal)
-        # Prior-run model-derived resistance estimate is a feedback load, not a bench measurement or fitted speed schedule.
-        # The physical ledger contributes its pressure/bending/capstan force where available.
-        ledger_force=ledger.get("T_line_N") if ledger.get("status")!="BLOCKED" else 0.0
-        tension=max(float(resistance),float(ledger_force or 0.0))
-        tau_line=r*tension
-        tau_motor_load=tau_line/(ratio*eta)
-        # Motor continuous torque and gearbox output rating are explicit torque caps.
-        motor_continuous_limit=float(motor.get("rated_continuous_torque_nm",float("inf")))
-        transmitted_motor_torque=min(tau_motor,motor_continuous_limit)
-        gearbox_output_torque=transmitted_motor_torque*ratio*eta
-        if gearbox.get("max_output_torque_nm") is not None:
-            gearbox_output_torque=min(gearbox_output_torque,float(gearbox["max_output_torque_nm"]))
-            transmitted_motor_torque=gearbox_output_torque/(ratio*eta)
-        alpha_motor=(transmitted_motor_torque-tau_motor_load-viscous*omega_motor)/J_reflected
-        if alpha_motor <= 0.0:
-            blocked_reason="motor torque does not exceed reflected load; torque margin reached zero"
-            break
-        alpha_spool=alpha_motor/ratio
-        omega_next=max(0.0,state.omega_rad_s+alpha_spool*dt)
-        dtheta=0.5*(state.omega_rad_s+omega_next)*dt
-        # Integrate wound length using the shared variable-radius state, not a lookup curve.
-        wound=state.wound_length_m; rem=dtheta; taken=0.0
-        while rem>1e-12:
-            rr=wound_radius_m(SpoolState(wound_length_m=wound),cal)
-            ds=min(rem*rr,max(1e-10,rr*0.002))
-            wound+=ds; taken+=ds; rem-=ds/rr
-        new=SpoolState(wound_length_m=wound,theta_rad=state.theta_rad+dtheta,
-            omega_rad_s=omega_next,alpha_rad_s2=alpha_spool,
-            total_paid_out_m=state.total_paid_out_m,
-            total_taken_up_m=state.total_taken_up_m+taken)
-        rows.append({"time_s":(k+1)*dt,"voltage_v":voltage,"current_a":current,
-            "motor_torque_nm":tau_motor,"transmitted_motor_torque_nm":transmitted_motor_torque,
-            "gearbox_output_torque_nm":gearbox_output_torque,
-            "motor_omega_rad_s":omega_motor,"gearbox_ratio":ratio,
-            "gearbox_efficiency":eta,
-            "spool_omega_rad_s":omega_next,"alpha_motor_rad_s2":alpha_motor,
-            "radius_m":r,"line_speed_m_s":r*omega_next,
-            "taken_up_step_m":taken,"wound_length_m":wound,
-            "line_tension_n":tension,"tau_line_load_nm":tau_line,
-            "tau_motor_load_nm":tau_motor_load,
-            "tau_margin_motor_nm":tau_motor-tau_motor_load-viscous*omega_motor,
-            "ledger_force_n":ledger_force,"ledger_status":ledger.get("status")})
-        state=new
-        if alpha_motor<=0 and omega_next<=1e-10:
-            blocked_reason="motor torque does not exceed reflected load; dynamic stall"
-            break
+        last=None; stalled=False
+        for substep in range(motor_substeps):
+            r=wound_radius_m(state,cal)
+            omega_motor=state.omega_rad_s*ratio
+            current=max(-float(cfg["current_limit_a"]),min(float(cfg["current_limit_a"]),
+                (voltage-float(motor["ke_vs_rad"])*omega_motor)/
+                float(motor["terminal_resistance_ohm"])))
+            tau_motor=float(motor["kt_nm_a"])*current
+            ledger=tension_ledger(float(cfg["pressure_pa"]),float(cfg["pressure_area_m2"]),state,cal)
+            # Explicit prior-run resistance estimate remains a feedback load, not a bench measurement.
+            ledger_force=ledger.get("T_line_N") if ledger.get("status")!="BLOCKED" else 0.0
+            tension=max(float(resistance),float(ledger_force or 0.0))
+            tau_line=r*tension
+            tau_motor_load=tau_line/(ratio*eta)
+            motor_continuous_limit=float(motor.get("rated_continuous_torque_nm",float("inf")))
+            transmitted_motor_torque=min(tau_motor,motor_continuous_limit)
+            gearbox_output_torque=transmitted_motor_torque*ratio*eta
+            if gearbox.get("max_output_torque_nm") is not None:
+                gearbox_output_torque=min(gearbox_output_torque,float(gearbox["max_output_torque_nm"]))
+                transmitted_motor_torque=gearbox_output_torque/(ratio*eta)
+            alpha_motor=(transmitted_motor_torque-tau_motor_load-viscous*omega_motor)/J_reflected
+            if alpha_motor<=0.0:
+                blocked_reason="motor torque does not exceed reflected load; torque margin reached zero"
+                stalled=True
+                last=(r,omega_motor,current,tau_motor,transmitted_motor_torque,gearbox_output_torque,
+                      alpha_motor,tension,tau_line,tau_motor_load,ledger_force,ledger.get("status"))
+                break
+            alpha_spool=alpha_motor/ratio
+            omega_next=max(0.0,state.omega_rad_s+alpha_spool*h)
+            dtheta=0.5*(state.omega_rad_s+omega_next)*h
+            wound=state.wound_length_m; rem=dtheta; taken=0.0
+            while rem>1e-12:
+                rr=wound_radius_m(SpoolState(wound_length_m=wound),cal)
+                ds=min(rem*rr,max(1e-10,rr*0.002))
+                wound+=ds; taken+=ds; rem-=ds/rr
+            state=SpoolState(wound_length_m=wound,theta_rad=state.theta_rad+dtheta,
+                omega_rad_s=omega_next,alpha_rad_s2=alpha_spool,
+                total_paid_out_m=state.total_paid_out_m,
+                total_taken_up_m=state.total_taken_up_m+taken)
+            last=(r,omega_motor,current,tau_motor,transmitted_motor_torque,gearbox_output_torque,
+                  alpha_motor,tension,tau_line,tau_motor_load,ledger_force,ledger.get("status"))
+            if state.wound_length_m>=target: break
+        if last is not None:
+            (r,omega_motor,current,tau_motor,transmitted_motor_torque,gearbox_output_torque,
+             alpha_motor,tension,tau_line,tau_motor_load,ledger_force,ledger_status)=last
+            rows.append({"time_s":k*dt+(substep+1)*h,"voltage_v":voltage,"current_a":current,
+                "motor_torque_nm":tau_motor,"transmitted_motor_torque_nm":transmitted_motor_torque,
+                "gearbox_output_torque_nm":gearbox_output_torque,
+                "motor_omega_rad_s":omega_motor,"gearbox_ratio":ratio,"gearbox_efficiency":eta,
+                "spool_omega_rad_s":state.omega_rad_s,"alpha_motor_rad_s2":alpha_motor,
+                "radius_m":r,"line_speed_m_s":r*state.omega_rad_s,
+                "taken_up_step_m":state.total_taken_up_m,"wound_length_m":state.wound_length_m,
+                "line_tension_n":tension,"tau_line_load_nm":tau_line,
+                "tau_motor_load_nm":tau_motor_load,
+                "tau_margin_motor_nm":transmitted_motor_torque-tau_motor_load-viscous*omega_motor,
+                "ledger_force_n":ledger_force,"ledger_status":ledger_status})
+        if stalled or state.wound_length_m>=target: break
     recovered=state.wound_length_m-initial_length
     residual=state.wound_length_m-(initial_length+state.total_taken_up_m-state.total_paid_out_m)
     prov=cfg.get("parameter_provenance",{})
