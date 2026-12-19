@@ -122,6 +122,18 @@ PARTS = {
         "limitations": ["non-standard, non-certified 3D-printed part",
                         "film edge damage, debris tolerance, misalignment and long-cycle jam behavior are untested"]
     },
+    "controller": {
+        "model": "PI position controller candidate for 111:1 gearbox",
+        "source_type": "MISSING",
+        "doc_ref": "Simulation tuning candidate only; no hardware tuning or encoder feedback test",
+        "parameters": {"kp_v_per_m": 0.1, "ki_v_per_m_s": 50.0, "kd_v_s_per_m": 0.0,
+                       "motor_substeps_per_step": 100},
+        "ledger": "position error -> voltage command; motor substeps resolve high-ratio electromechanical acceleration",
+        "gate": "BLOCKED_PENDING_HARDWARE_TUNING_AND_ENCODER_VALIDATION",
+        "limitations": ["controller gains are numerical candidates, not measured/tuned on hardware",
+                        "motor_substeps_per_step is a numerical integration setting, not a physical component parameter",
+                        "no encoder quantization, PWM deadtime, current-sense filtering or fault response model"]
+    },
     "timing_drive": {
         "model": "custom parametric synchronous pulley/belt prototype; MISUMI CAD alternative unavailable",
         "source_type": "MISSING",
@@ -178,6 +190,8 @@ def simulate_recovery_pair(base_cfg):
     direct_cfg.pop("gearbox_model", None)
     gearbox_cfg = deepcopy(base_cfg)
     gearbox_cfg["gearbox_model"] = "maxon_gpx22hp_111_1"
+    # Explicitly unvalidated PI tuning candidate for the high-ratio drive; same PI law and coupled plant equations.
+    gearbox_cfg.update(PARTS["controller"]["parameters"])
     direct = simulate_coupled_retraction(direct_cfg)
     geared = simulate_coupled_retraction(gearbox_cfg)
     parts = build_complete_mechanism_report()
