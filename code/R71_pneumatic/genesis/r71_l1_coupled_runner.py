@@ -123,7 +123,11 @@ def main():
         "contact_law":"penalty normal force + tanh(v/v0) regularized friction","v0_m_s":cp.friction_v0_m_s,
         "limitations":["clean-room node chain, no full Cosserat directors",
             "no membrane shell FEM or layer contact","wall envelope is not imported blade CAD",
-            "no measurement is inferred from defaults","adaptive substepping is a numerical stability measure, not material validation"]}
+            "no measurement is inferred from defaults","adaptive substepping is a numerical stability measure, not material validation",
+            "_stable_substep_count uses average segment length h rather than h_min; on nonuniform meshes, the bending-stiffness upper bound is therefore not strictly conservative",
+            "k_bound does not include wall-contact penalty stiffness or the damping stability contribution c*dt/m; instability under strong contact or high damping is not explicitly protected",
+            "stability substep demand exceeds max_substeps is counted in nonfinite_count as a fail-closed blocking event; this count does not mean an IEEE NaN or Inf was actually observed",
+            "0.0518 kg/m, k_pack, friction coefficient mu, plastic_yield, membrane constitutive behavior, and motor inertia still require measurement; SCREENING is not evidence for L2/L3 or engineering acceptance"]}
     (out/"r71_l1_report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
     print(json.dumps({"run_status":status,"nonfinite_count":nonfinite_count,
         "finite_telemetry_rows":report["finite_telemetry_rows"],"telemetry_rows":len(rows),
