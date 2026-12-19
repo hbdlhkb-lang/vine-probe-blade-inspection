@@ -55,12 +55,10 @@ def select_frames(nodes, rows, count):
     valid=[i for i,x in enumerate(curvature) if x is not None and np.isfinite(x)]
     high_curv=min(valid,key=lambda i:curvature[i]) if valid else 0
     min_gap=min(range(n),key=lambda i:rows[i]["minimum_wall_gap_m"])
-    finite_r=[(i,float(v)) for i,v in enumerate(curvature) if v is not None and np.isfinite(v)]
-    if len(finite_r)>1:
-        deltas=[(abs(finite_r[j][1]-finite_r[j-1][1]),finite_r[j][0]) for j in range(1,len(finite_r))]
-        transition=max(deltas,key=lambda item:item[0])[1]
-    else:
-        transition=max(1,min_gap) if n>1 else 0
+    deltas=[(abs(float(curvature[i])-float(curvature[i-1])),i) for i in range(1,n)
+            if curvature[i] is not None and curvature[i-1] is not None
+            and np.isfinite(curvature[i]) and np.isfinite(curvature[i-1])]
+    transition=max(deltas,key=lambda item:item[0])[1] if deltas else (max(1,min_gap) if n>1 else 0)
     seeds=[]
     for idx in (high_curv,min_gap,transition):
         if idx not in seeds:seeds.append(idx)
