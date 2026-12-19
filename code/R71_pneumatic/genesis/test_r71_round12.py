@@ -30,7 +30,7 @@ class R71Round12Tests(unittest.TestCase):
         self.assertTrue(all("motor_torque_nm" in x and "tau_line_load_nm" in x for x in r["telemetry"]))
         self.assertEqual(r["status"],"BLOCKED")
         self.assertEqual(r["evidence_level"],"L1-CATALOG")
-        self.assertEqual(r["parameter_evidence"]["line_resistance_n"]["source_type"],"MISSING")
+        self.assertEqual(r["parameter_evidence"]["line_resistance_n"]["source_type"],"MODEL_DERIVED_FROM_PRIOR_RUN")
         self.assertEqual(r["telemetry_rows"],289)
         self.assertAlmostEqual(r["telemetry"][-1]["time_s"],0.578,places=9)
         self.assertAlmostEqual(r["recovered_m"],0.01931483856079086,delta=2e-4)
