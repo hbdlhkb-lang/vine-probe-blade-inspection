@@ -3,6 +3,7 @@
 """L1 headless coupling: pressure/flow -> calibrated reel payout -> buffered material insertion -> dynamics."""
 from __future__ import annotations
 import argparse,csv,json,math
+from r71_retraction_catalog import simulate_catalog_retraction, build_part_parameters
 from pathlib import Path
 from r71_centerline_dynamics import CenterlineParameters,CenterlineState
 from r71_spool_mechanism import SpoolCalibration,SpoolState,pay_out
@@ -40,7 +41,20 @@ def main():
     p.add_argument("--tip-area-m2",type=float,required=True)
     p.add_argument("--initial-wound-length-m",type=float,default=0)
     p.add_argument("--out",default="r71_l1_run")
+    p.add_argument("--retract",action="store_true",help="run catalog-driven L1 take-up closed loop")
+    p.add_argument("--retract-config",default=None)
     a=p.parse_args()
+    if a.retract:
+        if not a.retract_config:
+            raise SystemExit("--retract requires --retract-config JSON; generate a null-first template with r71_retraction_catalog.py --template")
+        rcfg=json.loads(Path(a.retract_config).read_text(encoding="utf-8"))
+        retract_report=simulate_catalog_retraction(rcfg)
+        retract_report["parts"]=build_part_parameters(rcfg.get("parts",{}))
+        out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
+        (out/"r71_retraction_report.json").write_text(json.dumps(retract_report,indent=2,ensure_ascii=False)+"\\n",encoding="utf-8")
+        (out/"r71_retraction_parts.json").write_text(json.dumps(retract_report["parts"],indent=2,ensure_ascii=False)+"\\n",encoding="utf-8")
+        print(json.dumps({"retraction_status":retract_report["status"],"recovered_m":retract_report["recovered_m"],"ledger_conservation_residual_m":retract_report.get("ledger_conservation_residual_m"),"blocked_reason":retract_report.get("blocked_reason")},ensure_ascii=False))
+        return
     cfg=json.loads(Path(a.calibration).read_text(encoding="utf-8"))
     if "centerline" not in cfg:
         raise SystemExit(
