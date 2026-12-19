@@ -100,12 +100,15 @@ class CenterlineState:
             raise FloatingPointError(
                 f"stability substep demand {n} exceeds max_substeps={p.max_substeps}; run BLOCKED")
         return n
-    def step(self,dt,pressure_pa,tip_area_m2,p,wall_y_m=None,wall_z_m=None):
+    def step(self,dt,pressure_pa,tip_area_m2,p,wall_y_m=None,wall_z_m=None,tip_force_xyz_n=None):
         if self._line_density_kg_per_m <= 0:
             self.set_line_density(p.line_density_kg_per_m)
         if not all(math.isfinite(float(q)) for q in (dt,pressure_pa,tip_area_m2)):
             raise ValueError("step inputs must be finite")
         if dt<=0 or pressure_pa<0 or tip_area_m2<=0: raise ValueError("invalid step inputs")
+        tip_force = np.zeros(3, dtype=float) if tip_force_xyz_n is None else np.asarray(tip_force_xyz_n, dtype=float)
+        if tip_force.shape != (3,) or not np.isfinite(tip_force).all():
+            raise ValueError("tip_force_xyz_n must be a finite 3-vector")
         p.validate()
         if not np.isfinite(self.positions_m).all() or not np.isfinite(self.velocities_m_s).all():
             raise FloatingPointError("non-finite centerline state before integration")
@@ -127,7 +130,10 @@ class CenterlineState:
                     lap=x[:-2]-2*x[1:-1]+x[2:]
                     fb=-(p.bend_stiffness_nm2/max(float(np.mean(self.rest_lengths_m))**3,1e-12))*lap
                     f[:-2]+=fb;f[1:-1]-=2*fb;f[2:]+=fb
+                # Pressure remains axial (+x); an independently specified endpoint force
+                # is applied in its supplied global direction (e.g. transverse +y).
                 f[-1,0]+=pressure_pa*tip_area_m2
+                f[-1,:]+=tip_force
                 f[:,1]-=masses*p.gravity_m_s2
                 contacts=[]
                 for i in range(1,n):
