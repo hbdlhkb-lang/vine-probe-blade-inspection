@@ -49,6 +49,20 @@ def main():
             raise SystemExit("--retract requires --retract-config JSON; generate a null-first template with r71_retraction_catalog.py --template")
         rcfg=json.loads(Path(a.retract_config).read_text(encoding="utf-8"))
         retract_report=simulate_catalog_retraction(rcfg)
+        import os, subprocess
+        retract_report["git_sha"] = os.environ.get("GITHUB_SHA")
+        if not retract_report["git_sha"]:
+            try:
+                retract_report["git_sha"] = subprocess.run(
+                    ["git", "rev-parse", "HEAD"], check=True, capture_output=True,
+                    text=True).stdout.strip()
+            except Exception:
+                retract_report["git_sha"] = "UNAVAILABLE_OUTSIDE_GIT_CHECKOUT"
+        retract_report.setdefault("limitations", []).extend([
+            "PyElastica comparison is an independent straight-rod benchmark; it does not validate eversion or blade contact",
+            "catalog and assumed reel/contact parameters cannot establish measured recovery performance",
+            "gearbox backlash and load-dependent efficiency remain unmeasured; overall recovery gate remains BLOCKED"
+        ])
         retract_report["parts"]=build_part_parameters(rcfg.get("parts",{}))
         wm=build_working_mechanism_report(rcfg.get("working_mechanism",{}))
         retract_report["working_mechanism"]=wm

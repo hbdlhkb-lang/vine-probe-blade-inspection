@@ -226,6 +226,8 @@ class T(unittest.TestCase):
             "plastic_yield_pa":2.0e6,"film_width_m":0.0762,
             "film_thickness_m":0.00012,"spool_inertia_kg_m2":9.06e-7,
             "motor_torque_limit_nm":0.02})
+        c["line_resistance_n"] = 0.249
+        c["parameter_provenance"]["line_resistance_n"] = "MEASURED; supplied R11 telemetry sample"
         return c
 
     def test_catalog_motor_values_are_labeled_not_measured(self):
