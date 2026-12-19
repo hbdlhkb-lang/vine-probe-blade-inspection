@@ -45,7 +45,7 @@ class R71Round12Tests(unittest.TestCase):
     def test_catalog_gearbox_does_not_clear_evidence_gate(self):
         c=self.cfg();c["gearbox_model"]="maxon_gpx22hp_111_1"
         r=simulate_coupled_retraction(c)
-        self.assertEqual(r["gearbox"]["source_type"],"MISSING")
+        self.assertEqual(r["gearbox"]["source_type"],"CATALOG_MANUAL")
         self.assertEqual(r["status"],"BLOCKED")
     def test_pyelastica_real_reference_and_comparison(self):
         r=run_benchmark(steps=20,dt_s=1e-7,n_elements=8)
