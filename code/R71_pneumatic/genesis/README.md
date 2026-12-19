@@ -97,8 +97,9 @@ D:\Genesis\venv\Scripts\python.exe code\R71_pneumatic\genesis\r71_genesis_cloth.
 运行示例：
 
 ~~~bat
+python code\R71_pneumatic\genesis\r71_vine_system_runner.py --duration 3.0 --dt 0.02 --out out\system_s_v2
 python code\R71_pneumatic\genesis\r71_sensitivity_scan.py --out out\r71_sensitivity
-python code\R71_pneumatic\genesis\r71_geometry_audit.py --trajectory-npz out\centerline_trajectory.npz --out out\r71_geometry_audit
+python code\R71_pneumatic\genesis\r71_geometry_audit.py --trajectory-npz out\system_s_v2\centerline_trajectory.npz --out out\r71_geometry_audit
 python code\R71_pneumatic\genesis\r71_report_template.py --track S-v2 --run-id actual-run-id
 ~~~
 
