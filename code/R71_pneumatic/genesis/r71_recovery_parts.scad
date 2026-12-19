@@ -131,10 +131,12 @@ module custom_belt_segment() {
     union() {
         cube([belt_segment_length,belt_width,belt_backing_thickness]);
         for (x=[0:timing_pitch:belt_segment_length-timing_pitch])
-            translate([x,0,belt_backing_thickness])
+            translate([x,belt_width,belt_backing_thickness])
                 rotate([90,0,0]) linear_extrude(height=belt_width)
-                    polygon(points=[[0,0],[custom_tooth_root_width,custom_tooth_height],
-                                    [timing_pitch,0]]);
+                    polygon(points=[[0,0],
+                                    [(custom_tooth_root_width-custom_tooth_tip_width)/2,custom_tooth_height],
+                                    [(custom_tooth_root_width+custom_tooth_tip_width)/2,custom_tooth_height],
+                                    [custom_tooth_root_width,0]]);
     }
 }
 module belt_envelope() {
