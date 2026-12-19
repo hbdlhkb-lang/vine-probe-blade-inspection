@@ -10,13 +10,26 @@ import numpy as np
 import r71_genesis_vine_system as V
 
 def segdist(p1,q1,p2,q2):
-    u=q1-p1;v=q2-p2;w=p1-p2
-    a=np.dot(u,u);b=np.dot(u,v);c=np.dot(v,v);d=np.dot(u,w);e=np.dot(v,w);D=a*c-b*b
-    if D<1e-14: s=0.;t=np.clip(e/max(c,1e-14),0,1)
+    # Ericson closest-points solution for two finite 3-D segments.
+    d1=q1-p1; d2=q2-p2; r=p1-p2
+    aa=float(np.dot(d1,d1)); ee=float(np.dot(d2,d2)); ff=float(np.dot(d2,r))
+    eps=1e-14
+    if aa<=eps and ee<=eps:return float(np.linalg.norm(p1-p2))
+    if aa<=eps:
+        ss=0.0; tt=float(np.clip(ff/ee,0.0,1.0))
     else:
-        s=np.clip((b*e-c*d)/D,0,1);t=np.clip((a*e-b*d)/D,0,1)
-        s=np.clip((b*t-d)/max(a,1e-14),0,1);t=np.clip((b*s+e)/max(c,1e-14),0,1)
-    return float(np.linalg.norm(w+s*u-t*v))
+        cc=float(np.dot(d1,r))
+        if ee<=eps:
+            tt=0.0; ss=float(np.clip(-cc/aa,0.0,1.0))
+        else:
+            bb=float(np.dot(d1,d2)); denom=aa*ee-bb*bb
+            ss=0.0 if abs(denom)<=eps else float(np.clip((bb*ff-cc*ee)/denom,0.0,1.0))
+            tt=(bb*ss+ff)/ee
+            if tt<0.0:
+                tt=0.0; ss=float(np.clip(-cc/aa,0.0,1.0))
+            elif tt>1.0:
+                tt=1.0; ss=float(np.clip((bb-cc)/aa,0.0,1.0))
+    return float(np.linalg.norm(r+ss*d1-tt*d2))
 
 def radii(x):
     r=[]
