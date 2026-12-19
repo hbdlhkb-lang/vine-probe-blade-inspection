@@ -70,3 +70,34 @@ D:\Genesis\venv\Scripts\python.exe code\R71_pneumatic\genesis\r71_genesis_cloth.
 - Rigid-rigid and rigid-ground contact remain disabled; cloth/rigid IPC contact remains enabled.
 - The FEM material mapping is not a constitutive equivalence; the OD/ID/thickness inconsistency remains unresolved.
 - Full blade-scale prediction and experimental validation are not claimed.
+
+
+---
+
+## R71 双轨工作编号与新增工具（2026-12-19）
+
+本目录的系统仿真归属 **S-v1/S-v2**；硬件支线 **H1/H2** 在独立编号下管理，不得把 H1 官方复现与系统级仿真混为一个 V1。编号为工作标识，不是冻结结论。
+
+- **S-v1**：既有气体闭合与中心线优化主线历史编号。
+- **S-v2**：本次敏感性扫描、扫掠几何审计和报告接口。
+- **H1**：几何接口、装配和无干涉校验。
+- **H2**：材料/部件实测与 Abaqus 支线；本次 schema 不等于已完成有限元。
+
+主线学术定位：基于集中参数气体闭合与约束中心线优化的藤蔓式管体系统级运动学/准静态包络仿真，包含双层扫掠几何与 Genesis 虚拟相机；非材料级 FEM，不声称逐点材料外翻。回收模型按代码实际实现标注为运动学或简化电机 mock。
+
+### 新增工具
+
+- r71_sensitivity_scan.py：弯曲平滑权重、泵流量扰动、障碍偏心扫描；μ 参数仅登记，当前未耦合中心线优化。
+- r71_geometry_audit.py：输入 NPZ 的 nodes[frame,9,3]（m），审计 960 顶点扫掠几何、曲率、简化壁面间隙和中心线非邻近段距离代理。精确三角网格自交计数未实现时输出 null。
+- r71_h2_param_schema.json：LDPE/TPU 实测数据结构，未知值为 null；不覆盖 code/R71_pneumatic/r71_params_v0_3.json。
+- r71_report_template.py：生成包含 Boundary/Limitations 的 JSON/Markdown 报告模板。
+
+运行示例：
+
+~~~bat
+python code\\R71_pneumatic\\genesis\\r71_sensitivity_scan.py --out out\\r71_sensitivity
+python code\\R71_pneumatic\\genesis\\r71_geometry_audit.py --trajectory-npz out\\centerline_trajectory.npz --out out\\r71_geometry_audit
+python code\\R71_pneumatic\\genesis\\r71_report_template.py --track S-v2 --run-id actual-run-id
+~~~
+
+敏感性扫描为 1.0 s 预热后的单步 screening，不等于全时域响应。当前 runner 未导出完整中心线 NPZ，需另行保存 nodes 帧后运行几何审计。无 LICENSE 文献仓仅作方法对照，不复制/打包/微改源码。冻结 Thomas 1620 泵曲线、ROS2 暂停和版本不冻结的约束保持不变。
