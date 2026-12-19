@@ -9,7 +9,7 @@ PROJECT={"onset_factor":1.2,"motor_torque_factor":2.0,
 def evaluate(d):
     m=d.get("measured",{});eid=m.get("evidence_id")
     def row(name,val,threshold,formula,required,note,op="ge"):
-        missing=[k for k in required if m.get(k) is None]
+        missing=[k for k in required if m.get(k) is None]\n        if not eid: missing.append("evidence_id")
         if val is None or threshold is None or missing:status="BLOCKED"
         else:status="SCREENING" if ((val>=threshold) if op=="ge" else (val<=threshold)) else "BLOCKED"
         return {"criterion":name,"status":status,"evidence_level":"L1","value":val,
