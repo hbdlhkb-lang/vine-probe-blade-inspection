@@ -90,7 +90,7 @@ def simulate_coupled_retraction(cfg):
         line_speed=r*state.omega_rad_s
         voltage=max(0.0,min(float(cfg["voltage_limit_v"]),
             kp*remaining+ki*integral-kd*line_speed))
-        last=None; stalled=False
+        last=None; stalled=False; step_taken=0.0
         for substep in range(motor_substeps):
             r=wound_radius_m(state,cal)
             omega_motor=state.omega_rad_s*ratio
@@ -129,6 +129,7 @@ def simulate_coupled_retraction(cfg):
                 omega_rad_s=omega_next,alpha_rad_s2=alpha_spool,
                 total_paid_out_m=state.total_paid_out_m,
                 total_taken_up_m=state.total_taken_up_m+taken)
+            step_taken+=taken
             last=(r,omega_motor,current,tau_motor,transmitted_motor_torque,gearbox_output_torque,
                   alpha_motor,tension,tau_line,tau_motor_load,ledger_force,ledger.get("status"))
             if state.wound_length_m>=target: break
@@ -141,7 +142,8 @@ def simulate_coupled_retraction(cfg):
                 "motor_omega_rad_s":omega_motor,"gearbox_ratio":ratio,"gearbox_efficiency":eta,
                 "spool_omega_rad_s":state.omega_rad_s,"alpha_motor_rad_s2":alpha_motor,
                 "radius_m":r,"line_speed_m_s":r*state.omega_rad_s,
-                "taken_up_step_m":state.total_taken_up_m,"wound_length_m":state.wound_length_m,
+                "taken_up_step_m":step_taken,"total_taken_up_m":state.total_taken_up_m,
+                "wound_length_m":state.wound_length_m,
                 "line_tension_n":tension,"tau_line_load_nm":tau_line,
                 "tau_motor_load_nm":tau_motor_load,
                 "tau_margin_motor_nm":transmitted_motor_torque-tau_motor_load-viscous*omega_motor,
