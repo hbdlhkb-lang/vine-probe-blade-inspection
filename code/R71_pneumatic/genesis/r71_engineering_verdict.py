@@ -16,7 +16,7 @@ def evaluate(d):
         if not eid: missing.append("evidence_id")
         if val is None or threshold is None or missing: status="BLOCKED"
         else:
-            passed={"ge":val>=threshold,"le":val<=threshold,"gt":val>threshold}[op]
+            passed={"ge":val>=threshold,"le":val<=threshold,"gt":val>threshold,"ge_positive_margin":threshold>0 and val>=threshold}[op]
             status="SCREENING" if passed else "FAIL"
         return {"criterion":name,"status":status,"evidence_level":"L1","value":val,
                 "threshold":threshold,"formula":formula,"missing_evidence":missing,
@@ -31,7 +31,7 @@ def evaluate(d):
       row("泵流量—生长闭合",q,1.0,"measured_flow_m3_s / growth_demand_m3_s",["pump_flow_curve_id"],"实测泵曲线"),
       row("尖端推力/阻力",t,1.0,"pressure_pa * tip_area_m2 / measured_resistance_n",["tip_resistance_test_id"],"实测阻力"),
       row("卷盘电机转矩裕度",r,PROJECT["motor_torque_factor"],"motor_torque_nm / tau_required_nm",["k_pack","mu","plastic_yield_pa"],"项目自定2.0筛查系数"),
-      row("变截面通过性",f.get("minimum_measured_clearance_m"),0.0,"minimum_measured_clearance_m > 0",["cad_revision","clearance_measurement_id"],"必须存在正净空；项目余量仍需由CAD/试验方案另行定义","gt"),
+      row("变截面通过性",f.get("minimum_measured_clearance_m"),evidence.get("required_clearance_margin_m"),"minimum_measured_clearance_m >= required_clearance_margin_m > 0",["cad_revision","clearance_measurement_id"],"要求正的净空余量，并由 evidence 中的试验方案 ID 绑定","ge_positive_margin",("test_plan_id","required_clearance_margin_m")),
       row("膜材强度",(g.get("measured_allowable_stress_pa",0)/g["peak_stress_pa"]) if g.get("peak_stress_pa") else None,1.0,"allowable_stress / peak_stress",["material_batch_id","tensile_test_id"],"材料拉伸试验"),
       row("回收完整性",(h.get("measured_recovered_length_m",0)/h["initial_deployed_length_m"]) if h.get("initial_deployed_length_m") else None,1.0,"recovered_length / initial_deployed_length",["retraction_test_id"],"全行程实测"),
       row("泄漏保压",(i.get("final_pressure_pa",0)/i["initial_pressure_pa"]) if i.get("initial_pressure_pa") else None,i.get("minimum_retention_ratio"),"final_pressure / initial_pressure",["leak_test_id"],"试验方案给定保压阈值；必须绑定 evidence.test_plan_id","ge",("test_plan_id",))]

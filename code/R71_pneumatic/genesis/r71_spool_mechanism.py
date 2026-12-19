@@ -137,10 +137,24 @@ def calibration_template():
     c=SpoolCalibration()
     data={k:getattr(c,k) for k in c.__dataclass_fields__}
     data["centerline"]={
-        "node_mass_kg":0.02,"axial_stiffness_n_m":30.0,"bend_stiffness_nm2":0.0001,
+        "line_density_kg_per_m":None,
+        "axial_stiffness_n_m":30.0,"bend_stiffness_nm2":0.0001,
         "damping_n_s_m":0.03,"contact_stiffness_n_m":100.0,"mu_contact":0.2,
         "gravity_m_s2":9.81,"friction_v0_m_s":0.001,
-        "min_segment_m":0.005,"max_segment_m":0.025}
+        "min_segment_m":0.005,"max_segment_m":0.025,
+        "parameter_provenance":{
+            "line_density_kg_per_m":"REQUIRED_MEASUREMENT; null intentionally blocks physical mass accounting",
+            "axial_stiffness_n_m":"ASSUMPTION_NOT_MEASURED; L1 screening coefficient only",
+            "bend_stiffness_nm2":"ASSUMPTION_NOT_MEASURED; L1 screening coefficient only",
+            "damping_n_s_m":"ASSUMPTION_NOT_MEASURED; L1 screening coefficient only",
+            "contact_stiffness_n_m":"ASSUMPTION_NOT_MEASURED; L1 screening coefficient only",
+            "mu_contact":"ASSUMPTION_NOT_MEASURED; L1 screening coefficient only",
+            "gravity_m_s2":"standard gravitational acceleration assumption",
+            "friction_v0_m_s":"numerical regularization scale; not measured",
+            "min_segment_m":"numerical discretization choice",
+            "max_segment_m":"numerical discretization choice"
+        }
+    }
     data["wall_y_m"]=None
     data["wall_z_m"]=None
     return data

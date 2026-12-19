@@ -34,7 +34,7 @@ class T(unittest.TestCase):
         self.assertGreater(s.insert_material(.04,p),0)
         self.assertGreater(len(s.positions_m),4)
     def test_dynamic_step_finite(self):
-        p=CenterlineParameters(.02,30,1e-4,.03,100,.2)
+        p=CenterlineParameters(.0518,30,1e-4,.03,100,.2)
         s=CenterlineState.straight(.3,5)
         s.set_line_density(p.line_density_kg_per_m)
         s.step(.001,12000,.001,p)
@@ -73,9 +73,11 @@ class T(unittest.TestCase):
         self.assertEqual(r["criteria"][0]["status"],"FAIL")
         self.assertEqual(r["criteria"][1]["status"],"BLOCKED")
     def test_zero_clearance_fails_and_positive_clearance_screens(self):
-        base={"measured":{"evidence_id":"E1","cad_revision":"C1","clearance_measurement_id":"M1"}, "clearance":{"minimum_measured_clearance_m":0.0}}
+        base={"measured":{"evidence_id":"E1","cad_revision":"C1","clearance_measurement_id":"M1"}, "evidence":{"test_plan_id":"PLAN-C","required_clearance_margin_m":0.001}, "clearance":{"minimum_measured_clearance_m":0.0}}
         self.assertEqual(evaluate(base)["criteria"][4]["status"],"FAIL")
         base["clearance"]["minimum_measured_clearance_m"]=0.0001
+        self.assertEqual(evaluate(base)["criteria"][4]["status"],"FAIL")
+        base["clearance"]["minimum_measured_clearance_m"]=0.002
         self.assertEqual(evaluate(base)["criteria"][4]["status"],"SCREENING")
     def test_leak_gate_requires_evidence_test_plan_id(self):
         d={"measured":{"evidence_id":"E1","leak_test_id":"L1"},"leak":{"initial_pressure_pa":100,"final_pressure_pa":100,"minimum_retention_ratio":.9}}
