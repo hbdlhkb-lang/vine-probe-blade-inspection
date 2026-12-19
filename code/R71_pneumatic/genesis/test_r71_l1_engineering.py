@@ -7,7 +7,7 @@ from r71_spool_mechanism import (
 from r71_centerline_dynamics import CenterlineParameters,CenterlineState
 from r71_engineering_verdict import evaluate
 from r71_l1_coupled_runner import release_insertable_feed,assess_run_status
-from r71_retraction_catalog import catalog_motor, build_part_parameters, retraction_template, simulate_catalog_retraction
+from r71_retraction_catalog import CATALOG, catalog_motor, build_part_parameters, retraction_template, simulate_catalog_retraction
 from r71_l1_working_mechanism import (
     working_mechanism_template,build_working_mechanism_report,
     recovery_assessment,obstacle_assessment,imaging_assessment,cavity_assessment,
