@@ -66,7 +66,7 @@ The gearbox input inertia is missing and omitted from the stated J_eq; this is e
 ## Direct-drive and gearbox controller setup
 
 - Direct-drive case retains the R11 replay gains (kp=12, ki=1, kd=0.15) and does not enable back-EMF feedforward, preserving the R11 reference.
-- Gearbox case uses a slower PI tuning assumption (kp=0.2, ki=1, kd=0.15) and enables V_ff=ke*omega_motor. This is controller tuning, not a fitted speed or time-distance schedule.
+- Gearbox case uses a slower PI tuning assumption (kp=0.2, ki=1, kd=0.15) and enables V_ff=ke*omega_motor. This is controller tuning, not a fitted speed or time-distance schedule. The parametric belt pair is a 1:1 screening assumption (20T:20T) with assumed efficiency 1.0; both are explicitly MISSING evidence and must be replaced by the selected belt/pulley data.
 - Both cases use the same electrical equations, torque balance, reflected spool inertia, variable-radius integration, contact-force feedback and ledger.
 
 A completed gearbox trajectory is still a model-only dynamic result. It does not clear missing measurements.
