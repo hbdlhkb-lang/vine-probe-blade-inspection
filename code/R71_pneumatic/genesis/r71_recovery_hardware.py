@@ -162,7 +162,8 @@ DEFAULT_CUSTOM_PARTS = {
     },
     "timing_belt": {
         "params": {"pitch_mm": 2.0, "width_mm": 6.0,
-                   "pitch_length_mm": None, "tooth_count": None,
+                   "center_distance_mm": 55.0, "pitch_length_mm": None,
+                   "tooth_count": None, "installation_tension_n": None,
                    "tensile_rating_n": None},
         "design_basis": "Belt length and tensile rating cannot be selected without center distance and load data."
     }
