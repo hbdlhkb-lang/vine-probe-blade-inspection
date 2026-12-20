@@ -169,13 +169,40 @@ def build_recovery_hardware_manifest(overrides=None):
         components[name] = {**item, "gate_status": "BLOCKED" if item_missing else "SCREENING",
                             "missing_parameters": item_missing}
         missing.extend(name + "." + key for key in item_missing)
+    custom_ledgers = {
+        "reel_core": {"function": "wound film storage; torque enters through shaft/hub",
+            "accounting": "wound_length -> variable radius r(L) -> spool torque r*T; ledger conservation is shared with SpoolState"},
+        "end_flange": {"function": "axial containment of wound film pack",
+            "accounting": "flange bending/retention loads are not calculated until material and fastener data exist"},
+        "guide_pulley": {"function": "redirects tether path into reel",
+            "accounting": "bearing reaction and wrap friction feed line tension; groove and drag are unmeasured"},
+        "pinch_roller": {"function": "maintains tether contact and prevents slack",
+            "accounting": "normal preload and traction force are missing; no traction credit is taken in motor model"},
+        "anti_jam_guide": {"function": "restrains slack loop and prevents edge snag",
+            "accounting": "spring preload, contact friction and jam threshold are missing; no jam-clearance pass is claimed"},
+        "timing_pulley_drive": {"function": "transfers gearbox output torque to belt",
+            "accounting": "belt tangential force = shaft torque / pitch radius; tooth profile and bore fit are schematic"},
+        "timing_pulley_reel": {"function": "transfers belt torque to reel shaft",
+            "accounting": "belt tangential force and shaft reaction require measured belt tension and alignment"},
+        "timing_belt": {"function": "synchronous torque transfer between drive and reel pulleys",
+            "accounting": "tight-side/slack-side tension difference equals transmitted torque / pitch radius; belt length and rating missing"}
+    }
+    custom_limitations = {
+        "reel_core": ["core wall stress, hub torque capacity and winding pack pressure are not validated"],
+        "end_flange": ["flange retention, bending strength and fastener pull-out are not validated"],
+        "guide_pulley": ["groove profile, bearing drag, shaft retention and tether wear are untested"],
+        "pinch_roller": ["roller preload, friction coefficient, compression set and slip threshold are unmeasured"],
+        "anti_jam_guide": ["spring rate, preload, clearance and jam-release behavior are unmeasured"],
+        "timing_pulley_drive": ["tooth form, pitch accuracy, hub retention and torque rating are unverified"],
+        "timing_pulley_reel": ["tooth form, pitch accuracy, hub retention and torque rating are unverified"],
+        "timing_belt": ["belt length, tooth compatibility, tensile rating and installation tension are missing"]
+    }
     for name, item in custom.items():
         params = {}
         item_missing = []
         for key, value in item["params"].items():
             unit = "mm" if key.endswith("_mm") else ("N" if key.endswith("_n") else "parameter")
-            source_type = "MISSING" if value is None else "MISSING"
-            params[key] = _param(value, unit, source_type,
+            params[key] = _param(value, unit, "MISSING",
                 "Custom prototype parameter; design assumption only, not measured")
             if value is None:
                 item_missing.append(key)
@@ -185,10 +212,11 @@ def build_recovery_hardware_manifest(overrides=None):
             "doc_ref": "Generated R71 parametric CAD envelope; not a standard/catalog part",
             "params": params,
             "design_basis": item["design_basis"],
-            "ledger": {"force_path": "mechanical path requires assembly and fit verification"},
+            "ledger": custom_ledgers[name],
             "gate_status": "BLOCKED",
-            "missing_parameters": item_missing or ["all custom dimensions and fits require physical measurement"],
-            "limitations": ["non-standard, non-certified printed part", "printer tolerance and material properties not measured"]
+            "missing_parameters": item_missing or ["physical_validation"],
+            "limitations": ["non-standard, non-certified printed part",
+                "printer tolerance and material properties not measured"] + custom_limitations[name]
         }
         missing.extend(name + "." + key for key in (item_missing or ["physical_validation"]))
     return {
