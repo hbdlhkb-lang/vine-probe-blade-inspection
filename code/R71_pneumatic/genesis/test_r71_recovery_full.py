@@ -47,6 +47,8 @@ class R71FullRecoveryTests(unittest.TestCase):
         self.assertIsNone(c["anti_jam_guide"]["params"]["spring_rate_n_mm"]["value"])
         self.assertIsNone(c["timing_belt"]["params"]["pitch_length_mm"]["value"])
         self.assertEqual(c["timing_pulley_drive"]["params"]["pitch_mm"]["value"], 2.0)
+        self.assertEqual(c["timing_pulley_drive"]["params"]["tooth_count"]["value"],
+                         c["timing_pulley_reel"]["params"]["tooth_count"]["value"])
 
     def test_custom_part_overrides_are_parameterized(self):
         m = build_recovery_hardware_manifest({"custom_parts": {"reel_core": {"core_diameter_mm": 88.0}}})
