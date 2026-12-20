@@ -53,13 +53,15 @@ CATALOG_COMPONENTS = {
     "bearing": {
         "model": "SKF 625-2Z",
         "source_type": "CATALOG_MANUAL",
-        "doc_ref": "SKF 625-2Z designation and standard 5x16x5 mm envelope, user-provided Muse verification",
+        "doc_ref": "SKF official 625-2Z product page: https://www.skf.com/uk/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z",
         "params": {
             "bore_mm": {"value": 5.0, "unit": "mm", "source_type": "CATALOG_MANUAL"},
             "outer_diameter_mm": {"value": 16.0, "unit": "mm", "source_type": "CATALOG_MANUAL"},
             "width_mm": {"value": 5.0, "unit": "mm", "source_type": "CATALOG_MANUAL"},
-            "dynamic_load_rating_n": {"value": None, "unit": "N", "source_type": "MISSING",
-                "doc_ref": "Exact selected SKF datasheet revision and load rating not attached"},
+            "dynamic_load_rating_n": {"value": 1140.0, "unit": "N", "source_type": "CATALOG_MANUAL",
+                "doc_ref": "SKF official 625-2Z product page; basic dynamic load rating 1.14 kN"},
+            "static_load_rating_n": {"value": 380.0, "unit": "N", "source_type": "CATALOG_MANUAL",
+                "doc_ref": "SKF official 625-2Z product page; basic static load rating 0.38 kN"},
             "friction_torque_nm": {"value": None, "unit": "Nm", "source_type": "MISSING",
                 "doc_ref": "Bearing drag not measured"}
         },
@@ -69,10 +71,13 @@ CATALOG_COMPONENTS = {
     "driver": {
         "model": "TI DRV8871",
         "source_type": "CATALOG_MANUAL",
-        "doc_ref": "Texas Instruments DRV8871 datasheet; exact breakout-board thermal implementation not supplied",
+        "doc_ref": "Texas Instruments official DRV8871 product page and datasheet: https://www.ti.com/product/DRV8871",
         "params": {
             "device": {"value": "DRV8871", "unit": "part", "source_type": "CATALOG_MANUAL"},
-            "peak_output_current_a": {"value": 3.6, "unit": "A", "source_type": "CATALOG_MANUAL"},
+            "peak_output_current_a": {"value": 3.6, "unit": "A", "source_type": "CATALOG_MANUAL",
+                "doc_ref": "TI DRV8871 datasheet; peak current drive, not continuous breakout-board current"},
+            "supply_voltage_range_v": {"value": [6.5, 45.0], "unit": "V", "source_type": "CATALOG_MANUAL",
+                "doc_ref": "TI DRV8871 datasheet recommended operating range"},
             "continuous_board_current_a": {"value": None, "unit": "A", "source_type": "MISSING",
                 "doc_ref": "Board copper, thermal resistance and cooling are unknown"},
             "current_sense_calibration": {"value": None, "unit": "A/count", "source_type": "MISSING",
@@ -84,10 +89,13 @@ CATALOG_COMPONENTS = {
     "controller": {
         "model": "NodeMCU-32S",
         "source_type": "CATALOG_MANUAL",
-        "doc_ref": "NodeMCU-32S module designation supplied in user-provided Muse selection",
+        "doc_ref": "Waveshare NodeMCU-32S product page: https://www.waveshare.com/nodemcu-32s.htm; board-variant specifications",
         "params": {
             "model": {"value": "NodeMCU-32S", "unit": "part", "source_type": "CATALOG_MANUAL"},
             "logic_voltage_v": {"value": 3.3, "unit": "V", "source_type": "CATALOG_MANUAL"},
+            "power_input_v": {"value": 5.0, "unit": "V", "source_type": "CATALOG_MANUAL"},
+            "board_dimensions_mm": {"value": [51.4, 25.4], "unit": "mm", "source_type": "CATALOG_MANUAL"},
+            "flash_mbit": {"value": 32, "unit": "Mbit", "source_type": "CATALOG_MANUAL"},
             "pin_map": {"value": None, "unit": "mapping", "source_type": "MISSING",
                 "doc_ref": "Actual board revision and pin assignment not supplied"},
             "watchdog_and_fault_policy": {"value": None, "unit": "specification", "source_type": "MISSING",
