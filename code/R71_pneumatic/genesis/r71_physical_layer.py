@@ -16,7 +16,7 @@ import math
 from pathlib import Path
 
 FROZEN_PATH = Path(__file__).resolve().parent.parent / "r71_params_v0_3.json"
-FROZEN_BLOB_SHA1 = "d3459cfa9a649675849704ffa32e688bb6f2bdf5"
+# SHA-1 of the Git blob after CRLF -> LF normalization; pins content independent of checkout EOL.\nFROZEN_BLOB_SHA1 = "d3459cfa9a649675849704ffa32e688bb6f2bdf5"
 ALLOWED_SOURCE_TYPES = {
     "CATALOG_MANUAL", "MEASURED", "MODEL_DERIVED_FROM_PRIOR_RUN", "MISSING"
 }
