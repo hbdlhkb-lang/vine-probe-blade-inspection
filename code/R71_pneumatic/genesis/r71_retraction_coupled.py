@@ -106,12 +106,14 @@ def simulate_coupled_retraction(cfg):
         motor_output_capacity=motor_continuous_torque*ratio*eta
         gearbox_output_capacity=float(gearbox.get("continuous_output_torque_nm",math.inf))
         output_capacity=min(motor_output_capacity,gearbox_output_capacity)
-        output_torque_available=min(max(0.0,tau_motor)*ratio*eta,output_capacity)
+        tau_motor_available=min(max(0.0,tau_motor),motor_continuous_torque,
+            gearbox_output_capacity/(ratio*eta))
+        output_torque_available=tau_motor_available*ratio*eta
         output_torque_margin=output_torque_available-tau_line
         if tau_line>gearbox_output_capacity:
             blocked_reason="gearbox continuous output torque capacity is below reel load"
             break
-        alpha_motor=(tau_motor-tau_motor_load-viscous*omega_motor)/J_reflected
+        alpha_motor=(tau_motor_available-tau_motor_load-viscous*omega_motor)/J_reflected
         if alpha_motor <= 0.0:
             blocked_reason="motor torque does not exceed reflected load; torque margin reached zero"
             break
