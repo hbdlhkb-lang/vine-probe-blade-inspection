@@ -15,7 +15,7 @@ EXPECTED = {"friction": 5, "pressure": 4, "thickness": 3, "unwind": 3}
 FIELDS = (
     "time", "pAbs", "pGauge", "Tgas", "mDotIn_kg_s", "mDotNet_kg_s",
     "pumpQ_Lmin", "loadLeakQ_Lmin", "vGrowth_m_s", "growthLength_m",
-    "tailUnwindSpeed_m_s", "tailSpeedMismatch_m_s",
+    "tailSpeedMismatch_m_s",
 )
 OUTPUT_FIELDS = (
     "sweep_parameter", "sweep_value", "time_s", "p_absolute_Pa", "p_gauge_Pa",
@@ -78,6 +78,9 @@ def read_run(path: Path) -> tuple[list[dict[str, float]], dict[str, float]]:
         "pump_flow_L_min": mean("pumpQ_Lmin"),
         "growth_velocity_m_s": mean("vGrowth_m_s"),
         "growth_length_m": terminal["growthLength_m"],
+        # OpenModelica CSV omits parameters: recover payout from the sweep filename.
+        # Non-unwind families explicitly override this parameter to 0.000 in the .mos.
+        "tail_unwind_speed_m_s": value if parameter == "tail_unwind_speed_m_s" else 0.0,
         "in_literature_range": float(11.5 <= p_mean <= 23.7),
         "steady_window_1pct": float(stable("pGauge") and stable("pumpQ_Lmin") and stable("vGrowth_m_s")),
     }
@@ -115,7 +118,7 @@ def main() -> int:
                         "load_leak_flow_L_min": row["loadLeakQ_Lmin"],
                         "growth_velocity_m_s": row["vGrowth_m_s"],
                         "growth_length_m": row["growthLength_m"],
-                        "tail_unwind_speed_m_s": row["tailUnwindSpeed_m_s"],
+                        "tail_unwind_speed_m_s": summary["tail_unwind_speed_m_s"],
                         "tail_speed_mismatch_m_s": row["tailSpeedMismatch_m_s"],
                     })
                 summaries.append((family, value, summary))
