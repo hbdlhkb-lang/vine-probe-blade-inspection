@@ -79,7 +79,11 @@ BOM = {
 }
 
 def _git_blob_sha1(raw: bytes) -> str:
-    return hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw).hexdigest()
+    """Hash canonical LF bytes using Git blob framing; preserve every non-EOL byte."""
+    normalized = raw.replace(b"\r\n", b"\n")
+    if b"\r" in normalized:
+        raise ValueError("frozen parameter source contains unsupported bare CR line ending")
+    return hashlib.sha1(b"blob " + str(len(normalized)).encode("ascii") + b"\0" + normalized).hexdigest()
 
 def load_frozen_truth(path: str | Path = FROZEN_PATH) -> dict:
     raw = Path(path).read_bytes()
