@@ -107,10 +107,10 @@ module timing_pulley_schematic(pitch=pulley_pitch, teeth=pulley_teeth,
 
 // Flat-loop visual envelope only; not a toothed timing belt and not a selected belt length.
 module belt_loop(center_distance=belt_center_distance, width=belt_width,
-                 thickness=belt_thickness, pitch=pulley_pitch) {
-    outer_r = center_distance/2 + 2;
-    inner_r = center_distance/2 - 2;
-    linear_extrude(height=thickness)
+                 thickness=belt_thickness, path_radius=10) {
+    outer_r = path_radius + thickness/2;
+    inner_r = path_radius - thickness/2;
+    linear_extrude(height=width)
         difference() {
             hull() {
                 translate([-center_distance/2,0]) circle(r=outer_r);
