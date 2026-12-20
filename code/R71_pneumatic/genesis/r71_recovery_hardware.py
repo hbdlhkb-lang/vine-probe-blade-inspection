@@ -117,6 +117,12 @@ DEFAULT_CUSTOM_PARTS = {
                    "quantity": 2, "bore_mm": 5.0, "hub_register_diameter_mm": 85.0},
         "design_basis": "Printable non-standard flange envelope; strength and retention are not certified."
     },
+    "bearing_carrier": {
+        "params": {"block_length_mm": 24.0, "block_width_mm": 24.0,
+                   "block_height_mm": 8.0, "bearing_pocket_diameter_mm": 16.2,
+                   "bearing_pocket_depth_mm": 5.2, "mount_hole_diameter_mm": 3.2},
+        "design_basis": "Self-made 625-2Z bearing carrier; 0.2 mm pocket clearance and mounting geometry are prototype assumptions."
+    },
     "guide_pulley": {
         "params": {"outer_diameter_mm": 20.0, "face_width_mm": 78.2,
                    "bore_mm": 5.0, "edge_radius_mm": 1.0},
@@ -127,11 +133,22 @@ DEFAULT_CUSTOM_PARTS = {
                    "bore_mm": 5.0, "preload_n": None, "gap_mm": None},
         "design_basis": "Self-made adjustable pressure roller; preload and gap are intentionally missing until measured."
     },
+    "pinch_roller_bracket": {
+        "params": {"side_plate_thickness_mm": 3.0, "side_plate_height_mm": 30.0,
+                   "slot_length_mm": 8.0, "slot_width_mm": 5.2, "quantity": 2},
+        "design_basis": "Self-made adjustable two-plate bracket; slots and plate dimensions are prototype assumptions."
+    },
     "anti_jam_guide": {
         "params": {"body_length_mm": 24.0, "body_width_mm": 12.0,
                    "body_thickness_mm": 3.0, "edge_clearance_mm": None,
                    "spring_rate_n_mm": None, "preload_n": None},
         "design_basis": "Self-made anti-snag/anti-loosening guide; clearances and spring properties require test."
+    },
+    "anti_jam_finger": {
+        "params": {"finger_length_mm": 24.0, "finger_width_mm": 8.0,
+                   "finger_thickness_mm": 2.0, "pivot_bore_mm": 3.0,
+                   "spring_rate_n_mm": None, "preload_n": None, "running_clearance_mm": None},
+        "design_basis": "Self-made pivoting slack-retention finger; spring and running clearance remain unmeasured."
     },
     "timing_pulley_drive": {
         "params": {"pitch_mm": 2.0, "tooth_count": 20, "face_width_mm": 6.0,
@@ -182,12 +199,18 @@ def build_recovery_hardware_manifest(overrides=None):
             "accounting": "wound_length -> variable radius r(L) -> spool torque r*T; ledger conservation is shared with SpoolState"},
         "end_flange": {"function": "axial containment of wound film pack",
             "accounting": "flange bending/retention loads are not calculated until material and fastener data exist"},
+        "bearing_carrier": {"function": "locates the two SKF 625-2Z outer races",
+            "accounting": "bearing seat fit and housing reaction require CAD and fit measurement"},
         "guide_pulley": {"function": "redirects tether path into reel",
             "accounting": "bearing reaction and wrap friction feed line tension; groove and drag are unmeasured"},
         "pinch_roller": {"function": "maintains tether contact and prevents slack",
             "accounting": "normal preload and traction force are missing; no traction credit is taken in motor model"},
+        "pinch_roller_bracket": {"function": "supports pinch roller and provides adjustment travel",
+            "accounting": "slot reaction, fastener preload and bracket stiffness are unmeasured"},
         "anti_jam_guide": {"function": "restrains slack loop and prevents edge snag",
             "accounting": "spring preload, contact friction and jam threshold are missing; no jam-clearance pass is claimed"},
+        "anti_jam_finger": {"function": "pivoting retention finger restrains loose tether loops",
+            "accounting": "spring moment, pivot friction and release threshold are missing"},
         "timing_pulley_drive": {"function": "transfers gearbox output torque to belt",
             "accounting": "belt tangential force = shaft torque / pitch radius; tooth profile and bore fit are schematic"},
         "timing_pulley_reel": {"function": "transfers belt torque to reel shaft",
@@ -198,9 +221,12 @@ def build_recovery_hardware_manifest(overrides=None):
     custom_limitations = {
         "reel_core": ["core wall stress, hub torque capacity and winding pack pressure are not validated"],
         "end_flange": ["flange retention, bending strength and fastener pull-out are not validated"],
+        "bearing_carrier": ["625-2Z pocket fit, retention and printed housing stiffness are untested"],
         "guide_pulley": ["groove profile, bearing drag, shaft retention and tether wear are untested"],
         "pinch_roller": ["roller preload, friction coefficient, compression set and slip threshold are unmeasured"],
+        "pinch_roller_bracket": ["slot adjustment, fastener retention and bracket stiffness are untested"],
         "anti_jam_guide": ["spring rate, preload, clearance and jam-release behavior are unmeasured"],
+        "anti_jam_finger": ["pivot friction, spring rate, preload, clearance and release behavior are unmeasured"],
         "timing_pulley_drive": ["tooth form, pitch accuracy, hub retention and torque rating are unverified"],
         "timing_pulley_reel": ["tooth form, pitch accuracy, hub retention and torque rating are unverified"],
         "timing_belt": ["belt length, tooth compatibility, tensile rating and installation tension are missing"]
