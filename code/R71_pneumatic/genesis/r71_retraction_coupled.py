@@ -45,6 +45,10 @@ def simulate_coupled_retraction(cfg):
         raise ValueError("unknown gearbox model; no unverified model may be introduced")
     ratio = float(gearbox["ratio"])
     eta = float(gearbox["efficiency"])
+    belt_ratio = float(cfg.get("belt_ratio", 1.0))
+    belt_eta = float(cfg.get("belt_efficiency", 1.0))
+    if not math.isfinite(belt_ratio) or belt_ratio <= 0 or not math.isfinite(belt_eta) or not 0 < belt_eta <= 1:
+        raise ValueError("invalid timing-belt ratio or efficiency")
     cal_cfg = dict(cfg.get("spool_calibration", {}))
     cal = SpoolCalibration(**{k:v for k,v in cal_cfg.items()
         if k in SpoolCalibration.__dataclass_fields__})
@@ -74,8 +78,10 @@ def simulate_coupled_retraction(cfg):
     integral=0.0; rows=[]; blocked_reason=None
     J_motor=float(motor["rotor_inertia_kg_m2"])
     J_spool=float(cal.spool_inertia_kg_m2)
-    J_reflected=J_motor+J_spool/(ratio*ratio)
-    viscous=float(cal.viscous_drag_nms)/(ratio*ratio)
+    total_ratio=ratio*belt_ratio
+    total_efficiency=eta*belt_eta
+    J_reflected=J_motor+J_spool/(total_ratio*total_ratio)
+    viscous=float(cal.viscous_drag_nms)/(total_ratio*total_ratio)
     nsteps=int(math.ceil(duration/dt))
     for k in range(nsteps):
         r=wound_radius_m(state,cal)
@@ -84,7 +90,7 @@ def simulate_coupled_retraction(cfg):
         remaining=target-state.wound_length_m
         if remaining<=1e-10: break
         integral=max(-2.0,min(2.0,integral+remaining*dt))
-        omega_motor=state.omega_rad_s*ratio
+        omega_motor=state.omega_rad_s*total_ratio
         line_speed=r*state.omega_rad_s
         back_emf=float(motor["ke_vs_rad"])*omega_motor
         feedforward=back_emf if bool(cfg.get("controller_back_emf_feedforward",False)) else 0.0
@@ -102,22 +108,25 @@ def simulate_coupled_retraction(cfg):
         ledger_force=ledger.get("T_line_N") if ledger.get("status")!="BLOCKED" else 0.0
         tension=max(float(resistance),float(ledger_force or 0.0))
         tau_line=r*tension
-        tau_motor_load=tau_line/(ratio*eta)
+        gearbox_output_load=tau_line/(belt_ratio*belt_eta)
+        tau_motor_load=tau_line/(total_ratio*total_efficiency)
         motor_output_capacity=motor_continuous_torque*ratio*eta
         gearbox_output_capacity=float(gearbox.get("continuous_output_torque_nm",math.inf))
-        output_capacity=min(motor_output_capacity,gearbox_output_capacity)
+        gearbox_output_capacity_effective=min(motor_output_capacity,gearbox_output_capacity)
+        reel_output_capacity=gearbox_output_capacity_effective*belt_ratio*belt_eta
         tau_motor_available=min(max(0.0,tau_motor),motor_continuous_torque,
             gearbox_output_capacity/(ratio*eta))
-        output_torque_available=tau_motor_available*ratio*eta
-        output_torque_margin=output_torque_available-tau_line
-        if tau_line>gearbox_output_capacity:
-            blocked_reason="gearbox continuous output torque capacity is below reel load"
+        gearbox_output_torque_available=tau_motor_available*ratio*eta
+        reel_output_torque_available=gearbox_output_torque_available*belt_ratio*belt_eta
+        gearbox_output_torque_margin=gearbox_output_torque_available-gearbox_output_load
+        if gearbox_output_load>gearbox_output_capacity:
+            blocked_reason="gearbox continuous output torque capacity is below reflected reel load"
             break
         alpha_motor=(tau_motor_available-tau_motor_load-viscous*omega_motor)/J_reflected
         if alpha_motor <= 0.0:
             blocked_reason="motor torque does not exceed reflected load; torque margin reached zero"
             break
-        alpha_spool=alpha_motor/ratio
+        alpha_spool=alpha_motor/total_ratio
         omega_next=max(0.0,state.omega_rad_s+alpha_spool*dt)
         dtheta=0.5*(state.omega_rad_s+omega_next)*dt
         # Integrate wound length using the shared variable-radius state, not a lookup curve.
@@ -138,9 +147,12 @@ def simulate_coupled_retraction(cfg):
             "line_tension_n":tension,"tau_line_load_nm":tau_line,
             "tau_motor_load_nm":tau_motor_load,
             "tau_margin_motor_nm":tau_motor-tau_motor_load-viscous*omega_motor,
-            "gearbox_output_torque_available_nm":output_torque_available,
-            "gearbox_output_torque_capacity_nm":output_capacity,
-            "gearbox_output_torque_margin_nm":output_torque_margin,
+            "gearbox_output_torque_available_nm":gearbox_output_torque_available,
+            "gearbox_output_torque_capacity_nm":gearbox_output_capacity_effective,
+            "gearbox_output_torque_load_nm":gearbox_output_load,
+            "gearbox_output_torque_margin_nm":gearbox_output_torque_margin,
+            "reel_output_torque_available_nm":reel_output_torque_available,
+            "reel_output_torque_capacity_nm":reel_output_capacity,
             "motor_continuous_torque_margin_nm":motor_continuous_torque-abs(tau_motor),
             "ledger_force_n":ledger_force,"ledger_status":ledger.get("status")})
         state=new
@@ -153,6 +165,7 @@ def simulate_coupled_retraction(cfg):
     required_measured=["line_resistance_n","current_limit_a","pressure_area_m2",
         "k_pack","mu","plastic_yield_pa","film_thickness_m","spool_inertia_kg_m2",
         "gearbox_ratio","gearbox_efficiency","gearbox_backlash","gearbox_input_inertia_kg_m2",
+        "belt_ratio","belt_efficiency",
         "bearing_drag_torque_nm","belt_tension_n","pinch_preload_n",
         "anti_jam_spring_rate_n_mm","anti_jam_clearance_mm",
         "driver_continuous_current_a","controller_fault_validation"]
@@ -177,6 +190,8 @@ def simulate_coupled_retraction(cfg):
         "controller_back_emf_feedforward":bool(cfg.get("controller_back_emf_feedforward",False)),
         "motor_continuous_torque_limit_nm":motor_continuous_torque,
         "gearbox_output_torque_limit_nm":gearbox.get("continuous_output_torque_nm"),
+        "belt_ratio":belt_ratio,"belt_efficiency":belt_eta,
+        "total_drive_ratio":total_ratio,"total_drive_efficiency":total_efficiency,
         "reflected_inertia_kg_m2":J_reflected,
         "telemetry_rows":len(rows),"telemetry":rows,
         "ledger_conservation_residual_m":residual,"blocked_reason":blocked_reason,
@@ -190,12 +205,12 @@ def simulate_coupled_retraction(cfg):
         "dynamic_model":{
             "electrical":"I=clip((V-ke*omega_motor)/R, +/- current_limit)",
             "motor_torque":"tau_motor=kt*I",
-            "reflected_inertia":"J_eq=J_rotor+J_spool/ratio^2",
-            "angular_acceleration":"alpha_motor=(tau_motor-r*T/(ratio*eta)-b_ref*omega_motor)/J_eq",
-            "line_speed":"v=r(L)*omega_spool; omega_spool=omega_motor/ratio",
+            "reflected_inertia":"J_eq=J_rotor+J_spool/(gearbox_ratio*belt_ratio)^2",
+            "angular_acceleration":"alpha_motor=(tau_motor-r*T/(gearbox_ratio*eta*belt_ratio*belt_eta)-b_ref*omega_motor)/J_eq",
+            "line_speed":"v=r(L)*omega_spool; omega_spool=omega_motor/(gearbox_ratio*belt_ratio)",
             "position_control":"PI position loop with velocity damping and voltage/current saturation",
             "back_emf_feedforward":"optional V_ff=ke*omega_motor; enabled only when controller_back_emf_feedforward is true",
-            "gearbox_output_limit":"min(motor_continuous_torque*ratio*efficiency, gearbox_continuous_output_torque)",
+            "gearbox_output_limit":"min(motor_continuous_torque*gearbox_ratio*gearbox_efficiency, gearbox_continuous_output_torque); reel torque then passes through belt_ratio*belt_efficiency",
             "contact_feedback":"tension=max(line_resistance_n, pressure/bending/capstan ledger T_line); prior-run estimate remains non-measured; max avoids double-counting overlapping aggregate force"
         },
         "reproduction_note":"A run without line_resistance_n is BLOCKED. The 0.249 N input is a MODEL_DERIVED_FROM_PRIOR_RUN estimate, not a bench measurement; it must be supplied explicitly with that provenance and cannot clear the evidence gate.",
