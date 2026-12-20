@@ -57,8 +57,8 @@ def simulate_coupled_retraction(cfg):
     if not _valid(resistance) or float(resistance) < 0:
         missing.append("line_resistance_n (contact/resistance feedback; no source supplied)")
     if missing:
-        return {"status":"BLOCKED","evidence_level":"L1-CATALOG",
-            "missing_inputs":sorted(set(missing)), "recovered_m":0.0,
+        return {"status":"BLOCKED","dynamic_status":"BLOCKED_INPUTS","evidence_level":"L1-CATALOG",
+            "missing_inputs":sorted(set(missing)), "recovered_m":0.0,"telemetry_rows":0,
             "motor_catalog":motor,"gearbox":gearbox,"telemetry":[]}
     dt=float(cfg["dt_s"]); duration=float(cfg["duration_s"])
     if dt<=0 or duration<=0 or cfg["current_limit_a"]<=0 or cfg["target_take_up_m"]<0:
@@ -173,7 +173,7 @@ def simulate_coupled_retraction(cfg):
         "recovery_complete":recovery_complete,
         "controller_back_emf_feedforward":bool(cfg.get("controller_back_emf_feedforward",False)),
         "motor_continuous_torque_limit_nm":motor_continuous_torque,
-        "gearbox_output_torque_limit_nm":float(gearbox.get("continuous_output_torque_nm",math.inf)),
+        "gearbox_output_torque_limit_nm":gearbox.get("continuous_output_torque_nm"),
         "reflected_inertia_kg_m2":J_reflected,
         "telemetry_rows":len(rows),"telemetry":rows,
         "ledger_conservation_residual_m":residual,"blocked_reason":blocked_reason,
