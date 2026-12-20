@@ -24,9 +24,9 @@ The R11 aggregate line-resistance input of 0.249 N is explicitly MODEL_DERIVED_F
 |---|---|---|---|
 | maxon DCX22L | kt 9.73 mNm/A; R 0.335 ohm; Jrotor 9.06e-7 kg m²; continuous torque about 30.5 mNm | CATALOG_MANUAL, maxon p.114 as supplied in Muse receipt | installed thermal duty, measured torque-speed/current behavior |
 | maxon GPX22HP 111:1 | ratio 111:1; efficiency 65%; continuous output torque about 3.3 Nm | CATALOG_MANUAL, user-provided Muse receipt | backlash, input inertia, load-dependent efficiency and installed thermal duty |
-| SKF 625-2Z | 5 mm bore, 16 mm OD, 5 mm width | CATALOG_MANUAL, standard envelope in user-provided Muse receipt | selected datasheet revision/load rating, bearing drag, seat fit |
-| TI DRV8871 | device identity; 3.6 A peak device rating | CATALOG_MANUAL, TI datasheet | board continuous current, current-sense calibration, cooling |
-| NodeMCU-32S | module identity, 3.3 V logic | CATALOG_MANUAL, selected module | exact board revision, pin map, firmware watchdog/fault validation |
+| SKF 625-2Z | 5 mm bore, 16 mm OD, 5 mm width; basic dynamic rating 1.14 kN; static rating 0.38 kN | CATALOG_MANUAL, [SKF official 625-2Z page](https://www.skf.com/uk/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-625-2Z) | bearing drag, seat fit and installed load distribution |
+| TI DRV8871 | 6.5–45 V recommended supply; 3.6 A peak current drive | CATALOG_MANUAL, [TI official product page](https://www.ti.com/product/DRV8871) | board continuous current, current-sense calibration, cooling |
+| NodeMCU-32S | module identity, 3.3 V logic, 5 V input, 51.4 × 25.4 mm Waveshare board variant | CATALOG_MANUAL, [Waveshare NodeMCU-32S page](https://www.waveshare.com/nodemcu-32s.htm) | exact installed board revision, pin map, firmware watchdog/fault validation |
 
 ke=kt is used as SI reciprocity, marked MODEL_DERIVED_FROM_PRIOR_RUN rather than a separate catalog measurement. #4868 and #4888 remain separate catalog entries and are not mixed with DCX22L electrical constants.
 
@@ -35,8 +35,9 @@ ke=kt is used as SI reciprocity, marked MODEL_DERIVED_FROM_PRIOR_RUN rather than
 r71_recovery_parts_parametric.scad contains prototype geometry modules for:
 
 - reel core and two end flanges;
-- guide pulley and pinch roller;
-- anti-snag / anti-loosening guide body;
+- printed 625-2Z bearing carriers;
+- guide pulley, pinch roller and adjustable pinch-roller bracket;
+- anti-snag guide body and pivoting slack-retention finger;
 - schematic drive and reel timing pulleys;
 - flat-loop belt envelope.
 
@@ -73,6 +74,8 @@ A completed gearbox trajectory is still a model-only dynamic result. It does not
 ## Evidence gates and limitations
 
 The manifest and runner remain BLOCKED for missing or non-measured items, including:
+
+- bearing dynamic/static catalog ratings do not replace measurement of installed bearing drag and housing fit;
 
 - R11 line resistance is model-derived, not bench measured;
 - spool pack factor, film friction, yield behavior and winding thickness need measurement/verification;
