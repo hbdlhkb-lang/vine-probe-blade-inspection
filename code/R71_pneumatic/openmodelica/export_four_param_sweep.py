@@ -57,7 +57,11 @@ def read_run(path: Path) -> tuple[list[dict[str, float]], dict[str, float]]:
             if abs(row["pAbs"] - row["pGauge"] - PAMB_PA) > 1e-6:
                 raise ValueError(f"{path.name}:{line}: p_abs - p_gauge != 101325 Pa")
             rows.append(row)
-    if len(rows) < 2 or abs(rows[0]["time"]) > 1e-9 or rows[-1]["time"] < 20.69:
+    # OpenModelica 1.27 may emit the stopTime sample twice. Drop exactly one
+    # terminal duplicate before enforcing strict monotonicity.
+    if len(rows) >= 2 and rows[-1]["time"] == rows[-2]["time"]:
+        rows.pop()
+    if len(rows) < 2 or abs(rows[0]["time"]) > 1e-9 or rows[-1]["time"] < 20.7 - 1e-9:
         raise ValueError(f"{path.name}: expected complete 0..20.7 s history")
     if any(b["time"] <= a["time"] for a, b in zip(rows, rows[1:])):
         raise ValueError(f"{path.name}: time is not strictly increasing")
