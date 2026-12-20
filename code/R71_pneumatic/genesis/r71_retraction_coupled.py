@@ -150,9 +150,12 @@ def simulate_coupled_retraction(cfg):
     recovered=state.wound_length_m-initial_length
     residual=state.wound_length_m-(initial_length+state.total_taken_up_m-state.total_paid_out_m)
     prov=cfg.get("parameter_provenance",{})
-    required_measured=["line_resistance_n","k_pack","mu","plastic_yield_pa",
-        "film_thickness_m","spool_inertia_kg_m2","gearbox_ratio","gearbox_efficiency",
-        "gearbox_backlash"]
+    required_measured=["line_resistance_n","current_limit_a","pressure_area_m2",
+        "k_pack","mu","plastic_yield_pa","film_thickness_m","spool_inertia_kg_m2",
+        "gearbox_ratio","gearbox_efficiency","gearbox_backlash","gearbox_input_inertia_kg_m2",
+        "bearing_drag_torque_nm","belt_tension_n","pinch_preload_n",
+        "anti_jam_spring_rate_n_mm","anti_jam_clearance_mm",
+        "driver_continuous_current_a","controller_fault_validation"]
     evidence={}
     for key in required_measured:
         source=prov.get(key,"MISSING")
@@ -193,11 +196,12 @@ def simulate_coupled_retraction(cfg):
             "position_control":"PI position loop with velocity damping and voltage/current saturation",
             "back_emf_feedforward":"optional V_ff=ke*omega_motor; enabled only when controller_back_emf_feedforward is true",
             "gearbox_output_limit":"min(motor_continuous_torque*ratio*efficiency, gearbox_continuous_output_torque)",
-            "contact_feedback":"line_resistance_n plus pressure/bending/capstan ledger force; prior-run estimate remains non-measured"
+            "contact_feedback":"tension=max(line_resistance_n, pressure/bending/capstan ledger T_line); prior-run estimate remains non-measured; max avoids double-counting overlapping aggregate force"
         },
         "reproduction_note":"A run without line_resistance_n is BLOCKED. The 0.249 N input is a MODEL_DERIVED_FROM_PRIOR_RUN estimate, not a bench measurement; it must be supplied explicitly with that provenance and cannot clear the evidence gate.",
         "limitations":["L1 lumped electromechanical/reel model only; not material eversion",
             "line resistance is a MODEL_DERIVED_FROM_PRIOR_RUN estimate in the replay, not a bench measurement or validated distributed wall-contact law",
             "gearbox backlash, input inertia and load-dependent efficiency are not modeled; gearbox inertia is omitted from J_eq",
+            "bearing drag, belt tension, pinch preload, anti-jam spring/clearance, driver continuous-board current and controller fault validation remain BLOCKED",
             "CATALOG_MANUAL is not MEASURED; overall recovery cannot PASS",
             "no pressure-chamber transient, membrane wrinkling, Brazier flattening, weld stress, inter-layer slip or actual blade contact model"]}
