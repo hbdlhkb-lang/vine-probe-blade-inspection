@@ -11,8 +11,12 @@ on:
       - "code/R71_pneumatic/genesis/r71_l1_working_mechanism.py"
       - "code/R71_pneumatic/genesis/r71_retraction_catalog.py"
       - "code/R71_pneumatic/genesis/r71_retraction_coupled.py"
+      - "code/R71_pneumatic/genesis/r71_recovery_hardware.py"
+      - "code/R71_pneumatic/genesis/r71_full_recovery_runner.py"
+      - "code/R71_pneumatic/genesis/r71_recovery_parts_parametric.scad"
       - "code/R71_pneumatic/genesis/r71_pyelastica_benchmark.py"
       - "code/R71_pneumatic/genesis/test_r71_round12.py"
+      - "code/R71_pneumatic/genesis/test_r71_recovery_full.py"
       - "code/R71_pneumatic/genesis/r71_engineering_verdict.py"
       - "code/R71_pneumatic/genesis/test_r71_l1_engineering.py"
       - ".github/workflows/r71-l1-regression.yml"
@@ -31,7 +35,9 @@ jobs:
       - name: Install pinned numerical dependency
         run: python -m pip install "numpy==2.3.5" "pyelastica==0.3.3.post2"
       - name: Run L1 unit tests
-        run: python -m unittest -v test_r71_l1_engineering.py test_r71_round12.py
+        run: python -m unittest -v test_r71_l1_engineering.py test_r71_round12.py test_r71_recovery_full.py
+      - name: Run full recovery model comparison
+        run: python r71_full_recovery_runner.py --out ci_r71_full_recovery_report.json
       - name: Run default 2-second finite-state regression
         run: |
           python - <<'PY'
