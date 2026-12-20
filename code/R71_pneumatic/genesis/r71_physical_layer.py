@@ -122,7 +122,7 @@ def simulate_pressure_driven_growth(frozen: dict, dt_s: float = 0.002) -> dict:
     mobility = float(gas["growth_mobility_m_s_Pa"])
     chamber_v, tube_d = float(gas["chamber_L"]) * 1e-3, float(gas["D_nominal_m"])
     tube_area, duration = math.pi * tube_d * tube_d / 4.0, float(solver["duration_s"])
-    steps, thickness = int(math.ceil(duration / dt_s)), float(film["film_thickness_m"])
+    steps, thickness = int(math.ceil(duration / dt_s)), float(frozen["tube"]["film_thickness_mm"]) / 1000.0
     density_proxy = float(film["density_kg_m3"])
     linear_mass_proxy = density_proxy * math.pi * tube_d * thickness
     length, rows = 0.0, []
@@ -169,7 +169,7 @@ def screen_recovery_inputs(frozen: dict) -> dict:
         "spool_inertia_kg_m2", "wound_cross_section_m2", "motor_output_inertia_kg_m2",
         "line_resistance_n", "bearing_drag_torque_nm", "belt_efficiency", "belt_tension_n",
         "pinch_preload_n", "TPU_density_kg_m3", "TPU_film_friction", "driver_continuous_current_a"]
-    present = {"film_thickness_m": frozen["film"]["film_thickness_m"],
+    present = {"film_thickness_m": float(frozen["tube"]["film_thickness_mm"]) / 1000.0,
         "tube_diameter_m": frozen["gas"]["D_nominal_m"],
         "pressure_pa": frozen["pressure"]["working_gauge_kPa"] * 1000.0,
         "motor_rated_torque_nm": BOM["motor"]["params"]["rated_output_torque_nm"],
