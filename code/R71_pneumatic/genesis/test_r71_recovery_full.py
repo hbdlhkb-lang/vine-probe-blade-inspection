@@ -23,9 +23,14 @@ class R71FullRecoveryTests(unittest.TestCase):
         self.assertEqual((c["bearing"]["params"]["bore_mm"]["value"],
                           c["bearing"]["params"]["outer_diameter_mm"]["value"],
                           c["bearing"]["params"]["width_mm"]["value"]), (5.0, 16.0, 5.0))
+        self.assertEqual(c["bearing"]["params"]["dynamic_load_rating_n"]["value"], 1140.0)
+        self.assertEqual(c["bearing"]["params"]["static_load_rating_n"]["value"], 380.0)
         self.assertEqual(c["driver"]["model"], "TI DRV8871")
+        self.assertEqual(c["driver"]["params"]["peak_output_current_a"]["value"], 3.6)
+        self.assertEqual(c["driver"]["params"]["supply_voltage_range_v"]["value"], [6.5, 45.0])
         self.assertEqual(c["driver"]["params"]["continuous_board_current_a"]["source_type"], "MISSING")
         self.assertEqual(c["controller"]["model"], "NodeMCU-32S")
+        self.assertEqual(c["controller"]["params"]["board_dimensions_mm"]["value"], [51.4, 25.4])
         self.assertEqual(m["evidence_level"], "L1-CATALOG")
         self.assertEqual(m["status"], "BLOCKED")
 
