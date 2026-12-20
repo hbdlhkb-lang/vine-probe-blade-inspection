@@ -80,7 +80,7 @@ equation
   mDotIn_kg_s=rhoRef_kg_m3*pumpQ_m3s;
   mDotLeak_kg_s=rhoRef_kg_m3*loadLeakQ_m3s;
   mDotNet_kg_s=max(0,mDotIn_kg_s-mDotLeak_kg_s);
-  qNetAvailable_m3_s=mDotNet_kg_s*Rair_J_kgK*Tgas/max(1,pAbs);
+  qNetAvailable_m3_s=mDotNet_kg_s*Rair_J_kgK*Tgas/pAbs;
 
   frictionMobilityFactor=max(0,1-frictionDragGain*mu);
   pGrowthOnsetGauge_Pa=growthOnsetFraction*pWorkingGauge_Pa;
