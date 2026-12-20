@@ -51,9 +51,10 @@ The motor, gearbox, spool and contact feedback are solved in one time-stepped st
 
 - I = clip((V - ke*omega_motor)/R, +/- current_limit)
 - tau_motor = kt*I
-- J_eq = J_rotor + J_spool / ratio^2
+- total_ratio = gearbox_ratio * belt_ratio
+- J_eq = J_rotor + J_spool / total_ratio^2
 - alpha_motor = (tau_motor - tau_load - b_ref*omega_motor) / J_eq
-- omega_spool = omega_motor / ratio
+- omega_spool = omega_motor / total_ratio
 - v_line = r(L) * omega_spool
 - r(L) = sqrt(r_core^2 + k_pack*L*A_wound/(pi*width))
 
