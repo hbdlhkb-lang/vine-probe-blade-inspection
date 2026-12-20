@@ -176,7 +176,7 @@ if ($preview) {
     translate([65,0,0]) pinch_roller();
     translate([95,0,0]) anti_jam_guide();
     translate([125,0,0]) timing_pulley_schematic();
-    translate([155,0,0]) timing_pulley_schematic(teeth=40);
+    translate([155,0,0]) timing_pulley_schematic(teeth=20);
     translate([185,0,0]) bearing_carrier();
     translate([215,0,0]) pinch_roller_bracket();
     translate([245,0,0]) anti_jam_finger();
