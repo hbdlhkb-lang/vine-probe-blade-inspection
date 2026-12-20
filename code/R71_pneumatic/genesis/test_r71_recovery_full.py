@@ -83,6 +83,8 @@ class R71FullRecoveryTests(unittest.TestCase):
         self.assertEqual(g["status"], "BLOCKED")
         self.assertEqual(g["parameter_evidence"]["line_resistance_n"]["source_type"],
                          "MODEL_DERIVED_FROM_PRIOR_RUN")
+        self.assertEqual(g["parameter_evidence"]["belt_ratio"]["source_type"], "MISSING")
+        self.assertEqual(g["parameter_evidence"]["belt_efficiency"]["source_type"], "MISSING")
         self.assertIn("backlash", " ".join(g["missing_measured_evidence"]))
 
     def test_missing_contact_resistance_blocks_without_fabricated_motion(self):
