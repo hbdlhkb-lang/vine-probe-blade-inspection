@@ -60,7 +60,7 @@ The motor, gearbox, spool and contact feedback are solved in one time-stepped st
 
 The reel ledger integrates angular travel through the changing radius. It does not use a prescribed speed curve or time-to-length lookup table. The line-resistance term remains active. The aggregate prior-run estimate and pressure/bending/capstan ledger force are combined using the existing envelope rule max(prior_run_line_resistance, ledger_line_force) to avoid double-counting overlapping aggregate line-force terms.
 
-The gearbox output torque is bounded by both the catalog gearbox limit and the DCX22L continuous torque limit. At catalog continuous motor torque, the motor-side limit maps to about 2.20 Nm at the gearbox output (0.0305*111*0.65), below the stated 3.3 Nm gearbox rating. With the present 2 A current-limit input, the electrical torque cap is lower still; 2 A is a scenario input, not a verified continuous board rating.
+The gearbox output torque is bounded by both the catalog gearbox limit and the DCX22L continuous torque limit. At catalog continuous motor torque, the motor-side limit maps to about 2.20 Nm at the gearbox output (0.0305*111*0.65), below the stated 3.3 Nm gearbox rating. With the present 2 A current-limit scenario, the electrical cap is about 1.404 Nm at the reel output (0.00973*2*111*0.65*1.0); the 2 A value is not a verified continuous driver-board rating. The belt ratio and efficiency are explicit 1:1 / 1.0 screening assumptions and remain MISSING evidence.
 
 The gearbox input inertia is missing and omitted from the stated J_eq; this is explicitly a model limitation and keeps the evidence gate BLOCKED.
 
