@@ -1,0 +1,35 @@
+// R71 four-parameter one-factor-at-a-time screening.
+// Source: code/R71_pneumatic/r71_params_v0_3.json (v0.3); frozen JSON is not modified.
+// All non-v0.3 sweep levels are numerical assumptions / MODEL_DERIVED, not MEASURED.
+loadModel(Modelica);
+loadFile("R71FourParamSweep.mo");
+getErrorString();
+createDirectory("results");
+
+// μ: exact v0.3 list; μ=0.80 extreme case retained.
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="friction_mu_0p0", simflags="-override=mu=0.0,pWorkingGauge_Pa=13790,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.0");
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="friction_mu_0p2", simflags="-override=mu=0.2,pWorkingGauge_Pa=13790,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.0");
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="friction_mu_0p3", simflags="-override=mu=0.3,pWorkingGauge_Pa=13790,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.0");
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="friction_mu_0p4", simflags="-override=mu=0.4,pWorkingGauge_Pa=13790,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.0");
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="friction_mu_0p8", simflags="-override=mu=0.8,pWorkingGauge_Pa=13790,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.0");
+
+// Pressure sweep covers the full v0.3 literature interval [11.5, 23.7] kPa.
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="pressure_11p5kPa", simflags="-override=mu=0.3,pWorkingGauge_Pa=11500,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.0");
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="pressure_13p79kPa", simflags="-override=mu=0.3,pWorkingGauge_Pa=13790,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.0");
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="pressure_18p0kPa", simflags="-override=mu=0.3,pWorkingGauge_Pa=18000,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.0");
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="pressure_23p7kPa", simflags="-override=mu=0.3,pWorkingGauge_Pa=23700,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.0");
+
+// Film thickness: 0.08 / 0.12 / 0.16 mm are explicit sensitivity assumptions.
+// Thickness is intentionally not coupled into the gas path; structural effect is for Abaqus S1.
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="thickness_0p08mm", simflags="-override=mu=0.3,pWorkingGauge_Pa=13790,filmThickness_mm=0.08,tailUnwindSpeed_m_s=0.0");
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="thickness_0p12mm", simflags="-override=mu=0.3,pWorkingGauge_Pa=13790,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.0");
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="thickness_0p16mm", simflags="-override=mu=0.3,pWorkingGauge_Pa=13790,filmThickness_mm=0.16,tailUnwindSpeed_m_s=0.0");
+
+// Tail unwind is a kinematic growth-tail boundary only, not a spool or recovery model.
+// 0 / 0.005 / 0.010 m/s are explicit numerical boundary assumptions.
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="unwind_0p000mps", simflags="-override=mu=0.3,pWorkingGauge_Pa=13790,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.000");
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="unwind_0p005mps", simflags="-override=mu=0.3,pWorkingGauge_Pa=13790,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.005");
+simulate(R71FourParamSweep, stopTime=20.7, numberOfIntervals=2070, outputFormat="csv", outputDirectory="results", fileNamePrefix="unwind_0p010mps", simflags="-override=mu=0.3,pWorkingGauge_Pa=13790,filmThickness_mm=0.12,tailUnwindSpeed_m_s=0.010");
+
+getErrorString();
+// Export after successful simulations: python export_four_param_sweep.py results
