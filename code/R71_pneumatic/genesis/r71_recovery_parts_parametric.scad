@@ -56,6 +56,21 @@ module reel_flange(outer_d=reel_outer_d, thickness=flange_t,
     }
 }
 
+// ---- Printed 625-2Z bearing carrier (bearing itself is a catalog part) ----
+module bearing_carrier(block_l=24, block_w=24, block_h=8,
+                       bearing_d=bearing_od, bearing_depth=bearing_w,
+                       pocket_clearance=bearing_seat_clearance,
+                       mount_hole_d=3.2) {
+    difference() {
+        translate([-block_l/2,-block_w/2,0]) cube([block_l,block_w,block_h]);
+        translate([0,0,block_h-bearing_depth])
+            cylinder(d=bearing_d+pocket_clearance, h=bearing_depth+0.1);
+        for (x=[-block_l/2+4,block_l/2-4])
+            for (y=[-block_w/2+4,block_w/2-4])
+                translate([x,y,-0.1]) cylinder(d=mount_hole_d,h=block_h+0.2);
+    }
+}
+
 // ---- Guide and pinch rollers ----
 module roller(outer_d=guide_d, face_w=guide_face_w, shaft=shaft_d, edge_r=guide_edge_r) {
     difference() {
@@ -71,6 +86,21 @@ module roller(outer_d=guide_d, face_w=guide_face_w, shaft=shaft_d, edge_r=guide_
 module guide_pulley() { roller(guide_d, guide_face_w, shaft_d, guide_edge_r); }
 module pinch_roller() { roller(pinch_d, pinch_face_w, shaft_d, guide_edge_r); }
 
+module pinch_roller_bracket(plate_t=3, plate_h=30, slot_l=8,
+                            slot_w=5.2, roller_span=guide_face_w) {
+    for (side=[-1,1]) {
+        translate([side*(roller_span/2+plate_t/2),0,0])
+            difference() {
+                translate([-plate_t/2,-plate_h/2,0]) cube([plate_t,plate_h,plate_h]);
+                translate([-plate_t,0,plate_h/2])
+                    rotate([0,90,0]) hull() {
+                        translate([0,-slot_l/2,0]) cylinder(d=slot_w,h=2*plate_t+0.2);
+                        translate([0, slot_l/2,0]) cylinder(d=slot_w,h=2*plate_t+0.2);
+                    }
+            }
+    }
+}
+
 // ---- Anti-snag / anti-loosening guide body ----
 // Spring, preload and running clearance are intentionally not encoded as validated values.
 module anti_jam_guide(length=anti_jam_l, width=anti_jam_w, thickness=anti_jam_t,
@@ -81,6 +111,20 @@ module anti_jam_guide(length=anti_jam_l, width=anti_jam_w, thickness=anti_jam_t,
             translate([length-width,0,0]) cylinder(d=width, h=thickness);
         }
         translate([length/2,0,-0.1]) cylinder(d=shaft, h=thickness+0.2);
+    }
+}
+
+// Pivoting slack-retention finger; spring is not modeled or dimensioned.
+module anti_jam_finger(length=24, width=8, thickness=2,
+                       pivot_bore=3, spring_pin_bore=2.5) {
+    difference() {
+        hull() {
+            cylinder(d=width,h=thickness);
+            translate([length-width/2,0,0]) cylinder(d=width/2,h=thickness);
+        }
+        translate([0,0,-0.1]) cylinder(d=pivot_bore,h=thickness+0.2);
+        translate([length-width/2,0,-0.1])
+            cylinder(d=spring_pin_bore,h=thickness+0.2);
     }
 }
 
@@ -132,4 +176,8 @@ if ($preview) {
     translate([65,0,0]) pinch_roller();
     translate([95,0,0]) anti_jam_guide();
     translate([125,0,0]) timing_pulley_schematic();
+    translate([155,0,0]) timing_pulley_schematic(teeth=40);
+    translate([185,0,0]) bearing_carrier();
+    translate([215,0,0]) pinch_roller_bracket();
+    translate([245,0,0]) anti_jam_finger();
 }
