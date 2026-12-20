@@ -32,8 +32,9 @@ class R71FullRecoveryTests(unittest.TestCase):
     def test_custom_printed_parts_are_parametric_but_non_certified(self):
         m = build_recovery_hardware_manifest()
         c = m["components"]
-        for name in ("reel_core", "end_flange", "guide_pulley", "pinch_roller",
-                     "anti_jam_guide", "timing_pulley_drive", "timing_pulley_reel", "timing_belt"):
+        for name in ("reel_core", "end_flange", "bearing_carrier", "guide_pulley", "pinch_roller",
+                     "pinch_roller_bracket", "anti_jam_guide", "anti_jam_finger",
+                     "timing_pulley_drive", "timing_pulley_reel", "timing_belt"):
             self.assertIn("params", c[name])
             self.assertEqual(c[name]["source_type"], "MISSING")
             self.assertIn("non-certified", " ".join(c[name]["limitations"]))
