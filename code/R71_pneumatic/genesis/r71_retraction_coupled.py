@@ -78,6 +78,16 @@ def simulate_coupled_retraction(cfg):
     integral=0.0; rows=[]; blocked_reason=None
     J_motor=float(motor["rotor_inertia_kg_m2"])
     J_spool=float(cal.spool_inertia_kg_m2)
+    motor_continuous_torque=float(motor.get("continuous_torque_nm",0.0305))
+    current_limit_effective=min(float(cfg["current_limit_a"]),
+        motor_continuous_torque/float(motor["kt_nm_a"]))
+    motor_output_capacity=motor_continuous_torque*ratio*eta
+    gearbox_output_capacity=float(gearbox.get("continuous_output_torque_nm",math.inf))
+    gearbox_output_capacity_effective=min(motor_output_capacity,gearbox_output_capacity)
+    current_limited_motor_torque=float(motor["kt_nm_a"])*current_limit_effective
+    current_limited_gearbox_output_capacity=min(
+        current_limited_motor_torque*ratio*eta,gearbox_output_capacity)
+    current_limited_reel_output_capacity=current_limited_gearbox_output_capacity*belt_ratio*belt_eta
     total_ratio=ratio*belt_ratio
     total_efficiency=eta*belt_eta
     J_reflected=J_motor+J_spool/(total_ratio*total_ratio)
@@ -96,10 +106,7 @@ def simulate_coupled_retraction(cfg):
         feedforward=back_emf if bool(cfg.get("controller_back_emf_feedforward",False)) else 0.0
         voltage=max(0.0,min(float(cfg["voltage_limit_v"]),
             feedforward+kp*remaining+ki*integral-kd*line_speed))
-        current_limit=float(cfg["current_limit_a"])
-        motor_continuous_torque=float(motor.get("continuous_torque_nm",0.0305))
-        current_limit=min(current_limit,motor_continuous_torque/float(motor["kt_nm_a"]))
-        current=max(-current_limit,min(current_limit,
+        current=max(-current_limit_effective,min(current_limit_effective,
             (voltage-back_emf)/float(motor["terminal_resistance_ohm"])))
         tau_motor=float(motor["kt_nm_a"])*current
         ledger=tension_ledger(float(cfg["pressure_pa"]),float(cfg["pressure_area_m2"]),state,cal)
@@ -110,9 +117,6 @@ def simulate_coupled_retraction(cfg):
         tau_line=r*tension
         gearbox_output_load=tau_line/(belt_ratio*belt_eta)
         tau_motor_load=tau_line/(total_ratio*total_efficiency)
-        motor_output_capacity=motor_continuous_torque*ratio*eta
-        gearbox_output_capacity=float(gearbox.get("continuous_output_torque_nm",math.inf))
-        gearbox_output_capacity_effective=min(motor_output_capacity,gearbox_output_capacity)
         reel_output_capacity=gearbox_output_capacity_effective*belt_ratio*belt_eta
         tau_motor_available=min(max(0.0,tau_motor),motor_continuous_torque,
             gearbox_output_capacity/(ratio*eta))
@@ -189,6 +193,10 @@ def simulate_coupled_retraction(cfg):
         "recovery_complete":recovery_complete,
         "controller_back_emf_feedforward":bool(cfg.get("controller_back_emf_feedforward",False)),
         "motor_continuous_torque_limit_nm":motor_continuous_torque,
+        "motor_continuous_current_a":motor_continuous_torque/float(motor["kt_nm_a"]),
+        "current_limit_effective_a":current_limit_effective,
+        "motor_continuous_gearbox_output_capacity_nm":gearbox_output_capacity_effective,
+        "current_limited_reel_output_capacity_nm":current_limited_reel_output_capacity,
         "gearbox_output_torque_limit_nm":gearbox.get("continuous_output_torque_nm"),
         "belt_ratio":belt_ratio,"belt_efficiency":belt_eta,
         "total_drive_ratio":total_ratio,"total_drive_efficiency":total_efficiency,
