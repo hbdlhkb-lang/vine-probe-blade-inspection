@@ -16,6 +16,7 @@ CATALOG = {
         "manufacturer": "maxon", "model": "DCX22L",
         "kt_nm_a": 9.73e-3, "ke_vs_rad": 9.73e-3,
         "terminal_resistance_ohm": 0.335, "rotor_inertia_kg_m2": 9.06e-7,
+        "continuous_torque_nm": 0.0305,
         "classification": "CATALOG_MANUAL",
         "source": "maxon motor catalog, p.114 (DCX22L; values supplied in the Muse catalog-check receipt)",
         "ke_basis": "SI motor-constant reciprocity ke=kt; derived, not a separately quoted measurement",
