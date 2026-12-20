@@ -14,7 +14,7 @@ from r71_physical_layer import (
 class R71PhysicalLayerTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(__file__).resolve().parent
-        self.frozen_path = self.root / "r71_params_v0_3.json"
+        self.frozen_path = self.root.parent / "r71_params_v0_3.json"
         self.frozen = load_frozen_truth(self.frozen_path)
 
     def test_frozen_truth_hash_is_pinned_and_unchanged(self):
