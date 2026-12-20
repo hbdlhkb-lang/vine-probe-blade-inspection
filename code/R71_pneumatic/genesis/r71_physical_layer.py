@@ -79,7 +79,7 @@ BOM = {
 }
 
 def _git_blob_sha1(raw: bytes) -> str:
-    return hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\\0" + raw).hexdigest()
+    return hashlib.sha1(b"blob " + str(len(raw)).encode("ascii") + b"\0" + raw).hexdigest()
 
 def load_frozen_truth(path: str | Path = FROZEN_PATH) -> dict:
     raw = Path(path).read_bytes()
@@ -198,7 +198,7 @@ def main():
     parser.add_argument("--out", default="r71_physical_layer_report.json")
     args = parser.parse_args()
     report = build_physical_layer_report(args.frozen, args.dt_s)
-    Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")
+    Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(json.dumps({"status": report["status"], "evidence_level": report["evidence_level"],
         "growth_length_m": report["growth"]["growth_length_m"],
         "growth_rows": report["growth"]["telemetry_rows"],
