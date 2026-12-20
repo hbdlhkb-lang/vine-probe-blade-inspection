@@ -62,13 +62,24 @@ def read_run(path: Path) -> tuple[list[dict[str, float]], dict[str, float]]:
     if any(b["time"] <= a["time"] for a, b in zip(rows, rows[1:])):
         raise ValueError(f"{path.name}: time is not strictly increasing")
     terminal = rows[-1]
+    # Final 10% window average is a steady-state candidate, not an automatic
+    # steady-state claim. A 1% spread check labels pressure, flow and velocity.
+    window = rows[max(0, int(len(rows) * 0.90)):]
+    def mean(key: str) -> float:
+        return sum(row[key] for row in window) / len(window)
+    def stable(key: str) -> bool:
+        values = [row[key] for row in window]
+        scale = max(abs(mean(key)), 1e-9)
+        return (max(values) - min(values)) <= 0.01 * scale
+    p_mean = mean("pGauge") / 1000.0
     return rows, {
         "sweep_value": value,
-        "p_gauge_kPa": terminal["pGauge"] / 1000.0,
-        "pump_flow_L_min": terminal["pumpQ_Lmin"],
-        "growth_velocity_m_s": terminal["vGrowth_m_s"],
+        "p_gauge_kPa": p_mean,
+        "pump_flow_L_min": mean("pumpQ_Lmin"),
+        "growth_velocity_m_s": mean("vGrowth_m_s"),
         "growth_length_m": terminal["growthLength_m"],
-        "in_literature_range": float(11.5 <= terminal["pGauge"] / 1000.0 <= 23.7),
+        "in_literature_range": float(11.5 <= p_mean <= 23.7),
+        "steady_window_1pct": float(stable("pGauge") and stable("pumpQ_Lmin") and stable("vGrowth_m_s")),
     }
 
 def main() -> int:
@@ -110,11 +121,11 @@ def main() -> int:
                 summaries.append((family, value, summary))
         print(f"WROTE {output} ({sum(len(run[2]) for run in runs)} rows)")
     print("\nTERMINAL SUMMARY (MODEL_DERIVED; not measured):")
-    print("family,value,p_gauge_kPa,pump_L_min,v_m_s,length_m,in_11.5_23.7_kPa")
+    print("family,value,final10pct_mean_p_gauge_kPa,mean_pump_L_min,mean_v_m_s,final_length_m,in_11.5_23.7_kPa,steady_window_1pct")
     for family, value, s in summaries:
         print(f"{family},{value},{s['p_gauge_kPa']:.6f},{s['pump_flow_L_min']:.6f},"
               f"{s['growth_velocity_m_s']:.9f},{s['growth_length_m']:.9f},"
-              f"{'YES' if s['in_literature_range'] else 'NO'}")
+              f"{'YES' if s['in_literature_range'] else 'NO'},{'YES' if s['steady_window_1pct'] else 'NO'}")
     print("\nSI AUDIT OK: pressure Pa abs/gauge; Tgas K; mass flow kg/s and tonne/s; "
           "p_abs - p_gauge = 101325 Pa; finite values; strictly increasing time.")
     print("Verification only. No physical validation, no MEASURED/PASS claim.")
