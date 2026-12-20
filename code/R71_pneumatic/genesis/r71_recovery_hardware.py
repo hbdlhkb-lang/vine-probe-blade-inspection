@@ -156,7 +156,7 @@ DEFAULT_CUSTOM_PARTS = {
         "design_basis": "Misumi CAD download was not available in the supplied record; this is not a Misumi part or certified GT2 profile."
     },
     "timing_pulley_reel": {
-        "params": {"pitch_mm": 2.0, "tooth_count": 40, "face_width_mm": 6.0,
+        "params": {"pitch_mm": 2.0, "tooth_count": 20, "face_width_mm": 6.0,
                    "bore_mm": 5.0, "tooth_profile": "schematic parametric substitute"},
         "design_basis": "Self-made parametric substitute; tooth profile and ratio are design assumptions pending belt selection."
     },
