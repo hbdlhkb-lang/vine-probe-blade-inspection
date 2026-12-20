@@ -20,7 +20,8 @@ GEARBOX_CATALOG = {
         "source_type": "CATALOG_MANUAL",
         "doc_ref": "User-provided Muse catalog-check receipt; GPX22HP 111:1, efficiency 65%",
         "calibration_run_id": None,
-        "note": "Catalog-only gearbox data; backlash and load-dependent efficiency are missing."
+        "continuous_output_torque_nm": 3.3,
+        "note": "Catalog-only gearbox data; backlash, input inertia and load-dependent efficiency are missing."
     }
 }
 
@@ -85,11 +86,15 @@ def simulate_coupled_retraction(cfg):
         integral=max(-2.0,min(2.0,integral+remaining*dt))
         omega_motor=state.omega_rad_s*ratio
         line_speed=r*state.omega_rad_s
+        back_emf=float(motor["ke_vs_rad"])*omega_motor
+        feedforward=back_emf if bool(cfg.get("controller_back_emf_feedforward",False)) else 0.0
         voltage=max(0.0,min(float(cfg["voltage_limit_v"]),
-            kp*remaining+ki*integral-kd*line_speed))
-        current=max(-float(cfg["current_limit_a"]),min(float(cfg["current_limit_a"]),
-            (voltage-float(motor["ke_vs_rad"])*omega_motor)/
-            float(motor["terminal_resistance_ohm"])))
+            feedforward+kp*remaining+ki*integral-kd*line_speed))
+        current_limit=float(cfg["current_limit_a"])
+        motor_continuous_torque=float(motor.get("continuous_torque_nm",0.0305))
+        current_limit=min(current_limit,motor_continuous_torque/float(motor["kt_nm_a"]))
+        current=max(-current_limit,min(current_limit,
+            (voltage-back_emf)/float(motor["terminal_resistance_ohm"])))
         tau_motor=float(motor["kt_nm_a"])*current
         ledger=tension_ledger(float(cfg["pressure_pa"]),float(cfg["pressure_area_m2"]),state,cal)
         # Prior-run model-derived resistance estimate is a feedback load, not a bench measurement or fitted speed schedule.
@@ -98,6 +103,14 @@ def simulate_coupled_retraction(cfg):
         tension=max(float(resistance),float(ledger_force or 0.0))
         tau_line=r*tension
         tau_motor_load=tau_line/(ratio*eta)
+        motor_output_capacity=motor_continuous_torque*ratio*eta
+        gearbox_output_capacity=float(gearbox.get("continuous_output_torque_nm",math.inf))
+        output_capacity=min(motor_output_capacity,gearbox_output_capacity)
+        output_torque_available=min(max(0.0,tau_motor)*ratio*eta,output_capacity)
+        output_torque_margin=output_torque_available-tau_line
+        if tau_line>gearbox_output_capacity:
+            blocked_reason="gearbox continuous output torque capacity is below reel load"
+            break
         alpha_motor=(tau_motor-tau_motor_load-viscous*omega_motor)/J_reflected
         if alpha_motor <= 0.0:
             blocked_reason="motor torque does not exceed reflected load; torque margin reached zero"
@@ -123,6 +136,10 @@ def simulate_coupled_retraction(cfg):
             "line_tension_n":tension,"tau_line_load_nm":tau_line,
             "tau_motor_load_nm":tau_motor_load,
             "tau_margin_motor_nm":tau_motor-tau_motor_load-viscous*omega_motor,
+            "gearbox_output_torque_available_nm":output_torque_available,
+            "gearbox_output_torque_capacity_nm":output_capacity,
+            "gearbox_output_torque_margin_nm":output_torque_margin,
+            "motor_continuous_torque_margin_nm":motor_continuous_torque-abs(tau_motor),
             "ledger_force_n":ledger_force,"ledger_status":ledger.get("status")})
         state=new
         if alpha_motor<=0 and omega_next<=1e-10:
@@ -137,18 +154,25 @@ def simulate_coupled_retraction(cfg):
     evidence={}
     for key in required_measured:
         source=prov.get(key,"MISSING")
-        evidence[key]={"source_type":source if source in ("MEASURED","CATALOG_MANUAL","ASSUMPTION") else "MISSING",
+        evidence[key]={"source_type":source if source in
+            ("MEASURED","CATALOG_MANUAL","MODEL_DERIVED_FROM_PRIOR_RUN","MISSING") else "MISSING",
             "doc_ref":prov.get(key+"_doc_ref"),"calibration_run_id":prov.get(key+"_calibration_run_id")}
     missing_measured=[k for k in required_measured if evidence[k]["source_type"]!="MEASURED"]
     if gearbox["source_type"]!="MEASURED":
         missing_measured += ["gearbox_ratio","gearbox_efficiency","gearbox_backlash"]
+    recovery_complete=recovered>=float(cfg["target_take_up_m"])-1e-8
+    dynamic_status="COMPLETE" if recovery_complete else ("STALLED" if blocked_reason else "TIME_LIMIT")
     status="BLOCKED" if missing_measured or blocked_reason else "SCREENING"
-    return {"status":status,"evidence_level":"L1-CATALOG",
+    return {"status":status,"dynamic_status":dynamic_status,"evidence_level":"L1-CATALOG",
         "motor_model":motor["model"],"motor_catalog":{**motor,
             "source_type":"CATALOG_MANUAL","doc_ref":motor["source"],"calibration_run_id":None},
         "gearbox":gearbox,"parameter_evidence":evidence,
         "recovered_m":recovered,"target_take_up_m":float(cfg["target_take_up_m"]),
-        "recovery_complete":recovered>=float(cfg["target_take_up_m"])-1e-8,
+        "recovery_complete":recovery_complete,
+        "controller_back_emf_feedforward":bool(cfg.get("controller_back_emf_feedforward",False)),
+        "motor_continuous_torque_limit_nm":motor_continuous_torque,
+        "gearbox_output_torque_limit_nm":float(gearbox.get("continuous_output_torque_nm",math.inf)),
+        "reflected_inertia_kg_m2":J_reflected,
         "telemetry_rows":len(rows),"telemetry":rows,
         "ledger_conservation_residual_m":residual,"blocked_reason":blocked_reason,
         "missing_measured_evidence":sorted(set(missing_measured)),
@@ -165,11 +189,13 @@ def simulate_coupled_retraction(cfg):
             "angular_acceleration":"alpha_motor=(tau_motor-r*T/(ratio*eta)-b_ref*omega_motor)/J_eq",
             "line_speed":"v=r(L)*omega_spool; omega_spool=omega_motor/ratio",
             "position_control":"PI position loop with velocity damping and voltage/current saturation",
-            "contact_feedback":"measured line_resistance_n combined with pressure/bending/capstan ledger force"
+            "back_emf_feedforward":"optional V_ff=ke*omega_motor; enabled only when controller_back_emf_feedforward is true",
+            "gearbox_output_limit":"min(motor_continuous_torque*ratio*efficiency, gearbox_continuous_output_torque)",
+            "contact_feedback":"line_resistance_n plus pressure/bending/capstan ledger force; prior-run estimate remains non-measured"
         },
         "reproduction_note":"A run without line_resistance_n is BLOCKED. The 0.249 N input is a MODEL_DERIVED_FROM_PRIOR_RUN estimate, not a bench measurement; it must be supplied explicitly with that provenance and cannot clear the evidence gate.",
         "limitations":["L1 lumped electromechanical/reel model only; not material eversion",
-            "line resistance is treated as a measured feedback input, not a validated distributed wall-contact law",
-            "gearbox backlash and load-dependent efficiency are not modeled",
+            "line resistance is a MODEL_DERIVED_FROM_PRIOR_RUN estimate in the replay, not a bench measurement or validated distributed wall-contact law",
+            "gearbox backlash, input inertia and load-dependent efficiency are not modeled; gearbox inertia is omitted from J_eq",
             "CATALOG_MANUAL is not MEASURED; overall recovery cannot PASS",
             "no pressure-chamber transient, membrane wrinkling, Brazier flattening, weld stress, inter-layer slip or actual blade contact model"]}
