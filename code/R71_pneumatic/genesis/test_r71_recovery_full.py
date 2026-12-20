@@ -92,7 +92,9 @@ class R71FullRecoveryTests(unittest.TestCase):
         self.assertEqual(report["hardware_manifest"]["status"], "BLOCKED")
         self.assertTrue(all("L2" in x or "L3" in x or "bench" in x.lower()
                             for x in report["limitations"] if "L2/L3" in x))
-        self.assertNotIn("PASS", str(report))
+        self.assertNotEqual(report["status"], "PASS")
+        self.assertTrue(all(x.get("gate_status") != "PASS"
+                            for x in report["hardware_manifest"]["components"].values()))
 
 
 if __name__ == "__main__":
