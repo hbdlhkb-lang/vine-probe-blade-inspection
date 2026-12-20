@@ -146,7 +146,7 @@ def simulate_coupled_retraction(cfg):
             "taken_up_step_m":taken,"wound_length_m":wound,
             "line_tension_n":tension,"tau_line_load_nm":tau_line,
             "tau_motor_load_nm":tau_motor_load,
-            "tau_margin_motor_nm":tau_motor-tau_motor_load-viscous*omega_motor,
+            "tau_margin_motor_nm":tau_motor_available-tau_motor_load-viscous*omega_motor,
             "gearbox_output_torque_available_nm":gearbox_output_torque_available,
             "gearbox_output_torque_capacity_nm":gearbox_output_capacity_effective,
             "gearbox_output_torque_load_nm":gearbox_output_load,
