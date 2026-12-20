@@ -1,4 +1,5 @@
 import unittest
+import tempfile
 from pathlib import Path
 
 from r71_physical_layer import (
@@ -20,6 +21,15 @@ class R71PhysicalLayerTests(unittest.TestCase):
     def test_frozen_truth_hash_is_pinned_and_unchanged(self):
         self.assertEqual(FROZEN_BLOB_SHA1, "d3459cfa9a649675849704ffa32e688bb6f2bdf5")
         self.assertEqual(self.frozen["meta"]["version"], "v0.3")
+        # Exercise both checkout representations while keeping the same pinned content.
+        canonical = self.frozen_path.read_bytes().replace(b"\r\n", b"\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            lf_path = Path(tmp) / "frozen_lf.json"
+            crlf_path = Path(tmp) / "frozen_crlf.json"
+            lf_path.write_bytes(canonical)
+            crlf_path.write_bytes(canonical.replace(b"\n", b"\r\n"))
+            self.assertEqual(load_frozen_truth(lf_path)["meta"]["version"], "v0.3")
+            self.assertEqual(load_frozen_truth(crlf_path)["meta"]["version"], "v0.3")
 
     def test_growth_is_pressure_driven_not_a_prescribed_speed_curve(self):
         result = simulate_pressure_driven_growth(self.frozen, dt_s=0.002)
