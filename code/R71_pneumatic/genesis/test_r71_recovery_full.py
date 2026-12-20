@@ -80,6 +80,9 @@ class R71FullRecoveryTests(unittest.TestCase):
         self.assertTrue(all(row["gearbox_output_torque_margin_nm"] >= 0.0
                             for row in g["telemetry"]))
         self.assertEqual(g["gearbox"]["source_type"], "CATALOG_MANUAL")
+        self.assertAlmostEqual(g["current_limited_reel_output_capacity_nm"], 1.404039, places=5)
+        self.assertAlmostEqual(g["motor_continuous_gearbox_output_capacity_nm"], 2.200575, places=5)
+        self.assertLess(g["current_limited_reel_output_capacity_nm"], 3.3)
         self.assertEqual(g["status"], "BLOCKED")
         self.assertEqual(g["parameter_evidence"]["line_resistance_n"]["source_type"],
                          "MODEL_DERIVED_FROM_PRIOR_RUN")
